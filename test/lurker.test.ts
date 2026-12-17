@@ -11,7 +11,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { EVENT_TYPES } from '../src/archive.ts';
 import { convertFixture, scratchDir } from './convert.ts';
 
-const lurker = process.env.LURKER_DIR;
+const lurker = process.env.LURKER_DIR && path.resolve(process.env.LURKER_DIR);
 const dir = scratchDir();
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -19,7 +19,7 @@ function inLurker(archive: string) {
   const out = path.join(path.dirname(archive), 'result.json');
   execFileSync(
     path.join(lurker!, 'node_modules/.bin/tsx'),
-    [path.join(import.meta.dirname, 'runLurkerImport.ts'), path.resolve(lurker!), archive, out],
+    [path.join(import.meta.dirname, 'runLurkerImport.ts'), lurker!, archive, out],
     {
       cwd: lurker,
       env: { ...process.env, DATABASE_PATH: path.join(path.dirname(archive), 'lurker.db') },
