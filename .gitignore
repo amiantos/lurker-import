@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+*.log
+.env
+# People's databases and archives: they hold passwords and private history.
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.lurk
+# The original script this was ported from, until its author OKs publishing.
+paste-*.txt

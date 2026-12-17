@@ -1,0 +1,41 @@
+{
+  "name": "lurker-import",
+  "version": "0.1.0",
+  "description": "Convert history and settings from other IRC clients and bouncers into a Lurker import file",
+  "license": "MPL-2.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "lurker-import": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "start": "node src/cli.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "oxlint",
+    "format": "oxfmt .",
+    "format:check": "oxfmt --check .",
+    "check": "npm run typecheck && npm run lint && npm run format:check"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "yazl": "^3.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/yauzl": "^3.4.0",
+    "@types/yazl": "^3.3.1",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.12",
+    "yauzl": "^3.4.0"
+  }
+}

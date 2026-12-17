@@ -1,0 +1,58 @@
+// Copyright (c) 2026 Brad Root
+// SPDX-License-Identifier: MPL-2.0
+
+// The converted fixture through Lurker's real importer, on a scratch database.
+// Needs a Lurker checkout with its dependencies installed, in LURKER_DIR.
+
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { EVENT_TYPES } from '../src/archive.ts';
+import { convertFixture, scratchDir } from './convert.ts';
+
+const lurker = process.env.LURKER_DIR;
+const dir = scratchDir();
+afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+function inLurker(archive: string) {
+  const out = path.join(path.dirname(archive), 'result.json');
+  execFileSync(
+    path.join(lurker!, 'node_modules/.bin/tsx'),
+    [path.join(import.meta.dirname, 'runLurkerImport.ts'), path.resolve(lurker!), archive, out],
+    {
+      cwd: lurker,
+      env: { ...process.env, DATABASE_PATH: path.join(path.dirname(archive), 'lurker.db') },
+      stdio: ['ignore', 'ignore', 'inherit'],
+    },
+  );
+  return JSON.parse(fs.readFileSync(out, 'utf8'));
+}
+
+describe.skipIf(!lurker)("Lurker's importer", () => {
+  it('takes the archive whole', async () => {
+    const { file, result } = await convertFixture(dir);
+    const got = inLurker(file);
+    expect(got.counts).toMatchObject({ networks: 2, buffers: 4, messages: result.messages });
+    // No second copy of a buffer, so every line found the one it belongs to.
+    expect(got.buffers).toEqual([
+      { target: '#gone', state: 'closed', messages: 1, unread: 0 },
+      { target: '#Lurker', state: 'open', messages: 7, unread: 1 },
+      { target: '#quiet', state: 'open', messages: 0, unread: 0 },
+      { target: 'Carol[]', state: 'open', messages: 2, unread: 0 },
+    ]);
+    expect(got.eventHours).toBe(168);
+  }, 60_000);
+
+  it('turns the event limit off with the events kept', async () => {
+    const { file } = await convertFixture(dir, { keepEvents: true });
+    expect(inLurker(file).eventHours).toBe(0);
+  }, 60_000);
+
+  it('drops the same events this tool does', async () => {
+    const { file } = await convertFixture(dir);
+    const pruned: string[] = inLurker(file).earlyPruneTypes;
+    const written = ['message', 'action', 'notice', 'kick', 'topic', ...EVENT_TYPES];
+    expect(new Set(written.filter((type) => pruned.includes(type)))).toEqual(EVENT_TYPES);
+  }, 60_000);
+});
