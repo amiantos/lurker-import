@@ -3,5 +3,5 @@
   "singleQuote": true,
   "printWidth": 100,
   "sortPackageJson": false,
-  "ignorePatterns": ["package-lock.json", "LICENSE", "dist/**", "lurker/**"]
+  "ignorePatterns": ["package-lock.json", "LICENSE", "dist/**"]
 }

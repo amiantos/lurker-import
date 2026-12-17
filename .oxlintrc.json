@@ -19,5 +19,5 @@
       }
     ]
   },
-  "ignorePatterns": ["dist/**", "lurker/**"]
+  "ignorePatterns": ["dist/**"]
 }
