@@ -10,6 +10,10 @@ import { daysAgo } from './sojuFixture.ts';
 const CONFIG = `
 theme = "ferra"
 
+[proxy.socks5]
+host = "127.0.0.1"
+port = 9050
+
 [servers.libera]
 nickname = "Alice"
 alt_nicks = ["Alice_"]
@@ -20,7 +24,7 @@ password = "srvpass"
 nick_password = "nickpw"
 nick_identify_syntax = "nick-password"
 umodes = "+i"
-on_connect = ["/msg Q hi there", "/delay 3", "/raw MODE Alice +g", "/hs on", "/me waves", "/sysinfo"]
+on_connect = ["/msg Q hi there", "/delay 3", "/raw MODE Alice +g", "/mode +R", "/hs on", "/me waves", "/sysinfo"]
 
 [servers.libera.channel_keys]
 "#Lurker" = "sekrit"
@@ -102,10 +106,11 @@ export function writeHalloyFixture(dir: string, dataDir = dir): void {
       ...rest,
     }));
     const name = historyName(server, raw.toLowerCase(), channel);
+    const marker = historyName(server, raw.toLowerCase(), channel, true);
     fs.writeFileSync(path.join(history, `${name}.json.gz`), zlib.gzipSync(JSON.stringify(full)));
     if (readDays !== undefined) {
       const meta = { read_marker: daysAgo(readDays), last_triggers_unread: null };
-      fs.writeFileSync(path.join(history, `${name}.json`), JSON.stringify(meta));
+      fs.writeFileSync(path.join(history, `${marker}.json`), JSON.stringify(meta));
     }
   };
 
@@ -181,7 +186,45 @@ export function writeHalloyFixture(dir: string, dataDir = dir): void {
     ],
     2,
   );
-  write('libera', '#gone', [{ days: 50, source: { User: dave }, text: 'left this one' }]);
+  // As Halloy wrote these before 2025.12: no space after the prefixes, and
+  // nothing but the sentence to say who an event was about.
+  write('libera', '#gone', [
+    { days: 60, source: { User: '@dave!d@h' }, text: 'from an op' },
+    { days: 59, source: { User: '+erin' }, text: 'from a voice' },
+    {
+      days: 58,
+      source: { Server: { kind: 'changenick', nick: 'dave' } },
+      text: 'dave is now known as dave9',
+    },
+    {
+      days: 57,
+      source: { Server: { kind: 'kick', nick: 'op' } },
+      text: '← You have been kicked by op (out)',
+    },
+    { days: 56, source: event('changehost', 'dave'), text: 'dave changed host to d@new/host' },
+    {
+      days: 55,
+      source: { User: dave },
+      text: 'taken back',
+      redaction: { from: 'dave', reason: null },
+    },
+    { days: 50, source: { User: dave }, text: 'left this one' },
+  ]);
+  // Its oldest line went to the ops alone, and is filed under the channel.
+  const ops = { prefixes: ['@'], normalized: '#ops', raw: '@#ops' };
+  fs.writeFileSync(
+    path.join(history, `${historyName('libera', '#ops', true)}.json.gz`),
+    zlib.gzipSync(
+      JSON.stringify([
+        {
+          server_time: daysAgo(40),
+          direction: 'Received',
+          target: { Channel: { channel: ops, source: { User: dave } } },
+          text: 'ops only',
+        },
+      ]),
+    ),
+  );
   write('libera', 'Carol[]', [
     { days: 20, source: { User: ' Carol[]!c@h' }, text: 'hey' },
     { days: 19, source: { User: ' Alice' }, text: 'yo', is_echo: true },

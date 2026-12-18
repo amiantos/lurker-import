@@ -49,13 +49,17 @@ function configFile(given: string): string {
   return file;
 }
 
-/** Halloy keeps history beside config.toml, except on Linux. */
+/** Halloy keeps history in the system's data folder, which is not always where
+ *  config.toml is (environment.rs, `data_dir`). */
 function historyDir(configDir: string, dataDir: string | undefined): string | null {
   const tried = dataDir
     ? [dataDir]
     : [
         configDir,
         path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local/share'), 'halloy'),
+        path.join(os.homedir(), 'Library/Application Support/halloy'),
+        path.join(os.homedir(), '.var/app/org.squidowl.halloy/data/halloy'),
+        ...(process.env.APPDATA ? [path.join(process.env.APPDATA, 'halloy')] : []),
       ];
   for (const dir of tried) {
     if (fs.existsSync(path.join(dir, 'history'))) return path.join(dir, 'history');
@@ -83,7 +87,9 @@ export function readHalloy(given: string, opts: { dataDir?: string } = {}): Hall
   for (const [name, value] of Object.entries(obj(config.servers))) {
     const row = obj(value);
     const id = networks.length + 1;
-    const network = readServer(configDir, id, name, row, report.warnings);
+    // A server with no proxy of its own uses the one set for all of them.
+    const proxied = Boolean(row.proxy ?? config.proxy);
+    const network = readServer(configDir, id, name, { ...row, proxy: proxied }, report.warnings);
     if (!network) continue;
     networks.push(network);
     byName.set(name, {
@@ -173,7 +179,7 @@ function readServer(
     commands.push(`PRIVMSG NickServ :IDENTIFY ${words}`);
   }
   if (str(row.umodes)) commands.push(`MODE ${nick} ${str(row.umodes)}`);
-  commands.push(...connectCommands(name, strings(row.on_connect), warnings));
+  commands.push(...connectCommands(name, nick, strings(row.on_connect), warnings));
 
   const network: ImportNetwork = {
     id,
@@ -252,7 +258,7 @@ const OWN_COMMANDS = new Set(
   ).split(' '),
 );
 
-function ownCommand(name: string, rest: string): string | null {
+function ownCommand(name: string, rest: string, nick: string): string | null {
   const say = (command: string): string | null => {
     const [, target, text] = /^(\S+) +(.+)$/s.exec(rest) ?? [];
     return target && text ? `${command} ${target} :${text}` : null;
@@ -273,7 +279,8 @@ function ownCommand(name: string, rest: string): string | null {
       return rest && !rest.includes(' ') ? `NICK ${rest}` : null;
     case 'mode':
     case 'm':
-      return rest ? `MODE ${rest}` : null;
+      // With only modes given, they are the user's own.
+      return rest ? `MODE ${/^[+-]/.test(rest) ? `${nick} ` : ''}${rest}` : null;
     case 'away':
       return rest ? `AWAY :${rest}` : 'AWAY';
     case 'setname':
@@ -288,7 +295,12 @@ function ownCommand(name: string, rest: string): string | null {
   }
 }
 
-export function connectCommands(label: string, lines: string[], warnings: string[]): string[] {
+export function connectCommands(
+  label: string,
+  nick: string,
+  lines: string[],
+  warnings: string[],
+): string[] {
   const out: string[] = [];
   const left = new Set<string>();
   for (const line of lines) {
@@ -300,7 +312,7 @@ export function connectCommands(label: string, lines: string[], warnings: string
     const raw = !name
       ? null
       : OWN_COMMANDS.has(name)
-        ? ownCommand(name, rest)
+        ? ownCommand(name, rest, nick)
         : `${word.toUpperCase()}${rest ? ` ${rest}` : ''}`;
     if (raw) out.push(raw);
     // Only its name: the rest may be a password.
@@ -343,8 +355,14 @@ export function seahash(bytes: Uint8Array): bigint {
 }
 
 /** The name of the file Halloy keeps a channel's or a DM's history in. */
-export function historyName(server: string, normalized: string, channel: boolean): string {
-  const name = `${server}${channel ? 'channel' : 'nickname'}${normalized}`;
+export function historyName(
+  server: string,
+  normalized: string,
+  channel: boolean,
+  metadata = false,
+): string {
+  // The read marker is in a file of its own, named the same way (metadata.rs).
+  const name = `${server}${channel ? 'channel' : 'nickname'}${normalized}${metadata ? '-metadata' : ''}`;
   return String(seahash(new TextEncoder().encode(name)));
 }
 
@@ -386,7 +404,8 @@ function readHistory(
       orphans.lines += rows.length;
       continue;
     }
-    const { network, own } = owner[1];
+    const { network } = owner[1];
+    const own = { nick: network.nick, all: owner[1].own };
     const key = bufferKey(network.id, first.normalized);
     if (!buffers.has(key)) {
       // Not in config.toml: a channel joined by hand, or a DM. Which DMs open
@@ -394,7 +413,8 @@ function readHistory(
       buffers.set(key, { networkId: network.id, target: first.raw, open: !first.channel });
     }
     const buffer = buffers.get(key)!;
-    const readAt = readMarker(path.join(dir, `${hash}.json`));
+    const marker = historyName(owner[0], first.normalized, first.channel, true);
+    const readAt = readMarker(path.join(dir, `${marker}.json`));
     if (readAt) buffer.readAt = readAt;
 
     for (const row of rows) {
@@ -442,9 +462,11 @@ function targetOf(row: Json): { normalized: string; raw: string; channel: boolea
   const query = obj(obj(target.Query).query);
   const names = target.Channel ? channel : target.Query ? query : null;
   if (!names || !str(names.normalized)) return null;
+  // A line sent to the channel's ops has their prefix on the name: @#chan.
+  const prefixes = Array.isArray(names.prefixes) ? names.prefixes.length : 0;
   return {
     normalized: str(names.normalized),
-    raw: str(names.raw) || str(names.normalized),
+    raw: str(names.raw).slice(prefixes) || str(names.normalized),
     channel: Boolean(target.Channel),
   };
 }
@@ -452,7 +474,10 @@ function targetOf(row: Json): { normalized: string; raw: string; channel: boolea
 /** `<prefixes> nick!user@host`, as Halloy writes a user (user.rs). */
 function userOf(value: unknown): { nick: string; userhost: string | null } | null {
   const text = str(value);
-  const mask = text.slice(text.indexOf(' ') + 1);
+  // Before 2025.12 there was no space, and the prefixes ran into the nick.
+  const mask = text.includes(' ')
+    ? text.slice(text.indexOf(' ') + 1)
+    : text.replace(/^[~&!@%+]+/, '');
   const nick = mask.split(/[!@]/, 1)[0]!;
   return nick ? { nick, userhost: mask.includes('!') ? mask : null } : null;
 }
@@ -465,12 +490,14 @@ const nickOf = (value: unknown): string => str(value) || str(obj(value).raw);
 export function messageFromRow(
   row: Json,
   target: string,
-  own: ReadonlySet<string>,
+  own: { nick: string; all: ReadonlySet<string> },
 ): MessageBody | { skipped: string } {
+  // Halloy keeps the words of a message somebody took back.
+  if (row.redaction) return { skipped: 'redacted' };
   const kind = Object.values(obj(row.target))[0];
   const source = obj(obj(kind).source);
   const text = str(row.text);
-  const isSelf = (nick: string): boolean => own.has(fold(nick));
+  const isSelf = (nick: string): boolean => own.all.has(fold(nick));
   const ids = { msgid: str(row.id) || null, replyMsgid: str(row.reply_to) || null };
 
   if ('User' in source || 'Action' in source) {
@@ -516,18 +543,21 @@ export function messageFromRow(
     case 'quit':
       return { ...base, type: 'quit', text: /has quit \((.*)\)$/s.exec(text)?.[1] ?? null };
     case 'changenick': {
-      const newNick = nickOf(change.Nick);
+      const newNick = nickOf(change.Nick) || (/now known as (\S+)$/.exec(text)?.[1] ?? '');
       return newNick ? { ...base, type: 'nick', extra: { newNick } } : { skipped: 'unreadable' };
     }
     case 'changehost': {
-      const newHost = Array.isArray(change.Host) ? str(change.Host[1]) : '';
-      const newIdent = /changed host to (\S+)@\S+$/.exec(text)?.[1] ?? '';
+      // `change` came with 2025.12, and is empty when the old host wasn't known.
+      const drawn = /changed host to (?:(\S+)@)?(\S+)$/.exec(text);
+      const newHost = (Array.isArray(change.Host) ? str(change.Host[1]) : '') || (drawn?.[2] ?? '');
+      const newIdent = drawn?.[1] ?? '';
       return newHost
         ? { ...base, type: 'chghost', extra: { newIdent, newHost } }
         : { skipped: 'unreadable' };
     }
     case 'kick': {
-      const kicked = nickOf(change.Nick);
+      const drawn = /(\S+) ha(?:s|ve) been kicked by /.exec(text)?.[1] ?? '';
+      const kicked = nickOf(change.Nick) || (drawn === 'You' ? own.nick : drawn);
       if (!kicked) return { skipped: 'unreadable' };
       const extra = { kicked, selfKicked: isSelf(kicked) };
       return { ...base, type: 'kick', text: /\((.*)\)$/s.exec(text)?.[1] ?? null, extra };
