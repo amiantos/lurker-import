@@ -12,6 +12,12 @@ import { type ImportSource, SourceError, type SourceReport } from './model.ts';
 import { countSojuMessages, listSojuUsers, openSoju, readSoju } from './sources/soju.ts';
 import { HALLOY_USER, readHalloy } from './sources/halloy.ts';
 import { listLoungeUsers, readLounge } from './sources/thelounge.ts';
+import {
+  countQuasselMessages,
+  listQuasselUsers,
+  openQuassel,
+  readQuassel,
+} from './sources/quassel.ts';
 import { listZncUsers, readZnc } from './sources/znc.ts';
 
 interface Opened {
@@ -53,6 +59,22 @@ const SOURCES: Record<string, Source> = {
       return { users: [HALLOY_USER], read: () => readHalloy(dir, opts), close: () => {} };
     },
   },
+  quassel: {
+    label: 'Quassel',
+    wants: "the Quassel core's database",
+    noHistory: 'There is no history in this database',
+    open(file) {
+      const db = openQuassel(file);
+      return {
+        users: listQuasselUsers(db),
+        read: (user) => ({
+          ...readQuassel(db, user),
+          messageCount: countQuasselMessages(db, user),
+        }),
+        close: () => db.close(),
+      };
+    },
+  },
   znc: {
     label: 'ZNC',
     wants: "ZNC's folder",
@@ -89,6 +111,7 @@ const USAGE = `Convert another IRC client's history and settings into a file Lur
   lurker-import soju <main.db> [--user <name>] [-o <file.lurk>]
   lurker-import thelounge <folder> [--user <name>] [-o <file.lurk>]
   lurker-import halloy <folder> [--data <folder>] [-o <file.lurk>]
+  lurker-import quassel <quassel-storage.sqlite> [--user <name>] [-o <file.lurk>]
   lurker-import znc <folder> [--user <name>] [--timezone <zone>] [-o <file.lurk>]
 
 For The Lounge, <folder> is the one with config.js in it: ~/.thelounge, or the
