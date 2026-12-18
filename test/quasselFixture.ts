@@ -74,7 +74,18 @@ export function writeQuasselFixture(file: string, opts: { seconds?: boolean } = 
             (3, 1, 'plain', 2, NULL, 0, NULL, NULL, 0, NULL, NULL, 1, 0),
             (4, 1, 'empty', 1, NULL, 0, NULL, NULL, 0, NULL, NULL, 0, 0),
             (5, 2, 'bobnet', 3, NULL, 0, NULL, NULL, 0, NULL, NULL, 0, 1)`,
-    '/mode Alice +g\n\n/msg Q hi there\n/quote CAP REQ :x\nnot a command',
+    [
+      '/mode +g',
+      '',
+      '/msg Q hi there',
+      '/quote CAP REQ :x',
+      'not a command',
+      '/setkey #secret hunter2',
+      '/wait 700; /j #late, #later key',
+      '/ns identify pw',
+      '/ctcp bot version',
+      '/umode +x',
+    ].join('\n'),
   );
   run(
     `INSERT INTO ircserver (serverid, userid, networkid, hostname, port, password, ssl, useproxy, sslverify)
@@ -153,6 +164,8 @@ export function writeQuasselFixture(file: string, opts: { seconds?: boolean } = 
   line(3, T.plain, dave, 'left this one');
   line(4, T.plain, 'Carol!c@h', 'hey');
   line(4, T.plain, 'Alice', 'yo', 1);
+  // Flags 0x20: matched an ignore rule, kept by the core and hidden.
+  line(2, T.plain, 'troll!t@h', 'you never saw this', 0x20);
   line(6, T.plain, dave, 'plain talk');
   line(7, T.plain, 'eve!e@h', 'bob only');
   line(8, T.plain, dave, 'on a network with no server');

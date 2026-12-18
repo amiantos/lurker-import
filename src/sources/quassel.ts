@@ -17,7 +17,7 @@ import {
   SourceError,
   type SourceReport,
 } from '../model.ts';
-import { connectCommands, NO_CERT_WITHOUT_TLS } from './thelounge.ts';
+import { NO_CERT_WITHOUT_TLS } from './thelounge.ts';
 
 type Row = Record<string, unknown>;
 const str = (value: unknown): string =>
@@ -46,6 +46,8 @@ const TYPE = {
   netsplitQuit: 0x10000,
 } as const;
 const SELF = 0x1;
+/** Matched an ignore rule: stored all the same, and hidden by the client. */
+const IGNORED = 0x20;
 const CHANNEL = 0x2;
 const QUERY = 0x4;
 /** Times are milliseconds from this schema on, seconds before it. */
@@ -155,6 +157,10 @@ export function readQuassel(
     for (const row of rows as Iterable<Row>) {
       const held = buffers.get(num(row.bufferid));
       if (!held) continue; // the status window, or a network that was left out
+      if (num(row.flags) & IGNORED) {
+        skip('from someone ignored');
+        continue;
+      }
       const time = iso(row.time);
       if (!time) {
         skip('no time');
@@ -272,6 +278,112 @@ function readNetwork(
     }
   }
   return { network, own: new Set(nicks.map(fold)) };
+}
+
+// The core's default aliases (AliasManager::defaults). The user's own are in a
+// settings blob this doesn't read.
+const ALIASES: Record<string, string> = {
+  j: 'join',
+  ns: 'quote nickserv',
+  nickserv: 'quote nickserv',
+  cs: 'quote chanserv',
+  chanserv: 'quote chanserv',
+  hs: 'quote hostserv',
+  hostserv: 'quote hostserv',
+  back: 'quote away',
+  raw: 'quote',
+};
+
+// What the core handles itself (CoreUserInputHandler::handle*) and that means
+// nothing as a line sent on connect, or must never reach the server: /setkey
+// holds an encryption key.
+const NOT_CARRIED = new Set(
+  (
+    'ban unban delkey deop dehalfop devoice halfop op invite keyx kick kill list me part ping ' +
+    'print query quit say setkey setname showkey topic voice who whois whowas exec wii inxi sysinfo'
+  ).split(' '),
+);
+
+const MAX_WAIT = 600;
+const waits = (seconds: number): string[] =>
+  seconds > MAX_WAIT ? [`WAIT ${MAX_WAIT}`, ...waits(seconds - MAX_WAIT)] : [`WAIT ${seconds}`];
+
+/** One perform line, typed as into the status window, as raw lines. Null for
+ *  one that can't be carried. */
+function rawLines(typed: string, nick: string): string[] | null {
+  const [, word = '', after = ''] = /^\/(\S+) *(.*)$/s.exec(typed) ?? [];
+  if (!word) return null; // said into the status window, which goes nowhere
+  const alias = ALIASES[word.toLowerCase()];
+  const [name = '', ...lead] = (alias ?? word.toLowerCase()).split(' ');
+  const rest = [...lead, after.trim()].filter(Boolean).join(' ');
+  const say = (command: string): string[] | null => {
+    const [, target, text] = /^(\S+) +(.+)$/s.exec(rest) ?? [];
+    return target && text ? [`${command} ${target} :${text}`] : null;
+  };
+  switch (name) {
+    case 'quote':
+      return rest ? [rest] : null;
+    case 'msg':
+      return say('PRIVMSG');
+    case 'notice':
+      return say('NOTICE');
+    case 'ctcp': {
+      const [, target, tag, text = ''] = /^(\S+) +(\S+) *(.*)$/s.exec(rest) ?? [];
+      const body = [tag?.toUpperCase(), text].filter(Boolean).join(' ');
+      return target && tag ? [`PRIVMSG ${target} :\u0001${body}\u0001`] : null;
+    }
+    case 'join':
+      return rest ? [`JOIN ${rest.replace(/, +/g, ',')}`] : null;
+    case 'nick':
+      return rest && !rest.includes(' ') ? [`NICK ${rest}`] : null;
+    case 'oper':
+      return rest ? [`OPER ${rest}`] : null;
+    case 'away':
+      return [`AWAY :${rest.replace(/^-all ?/, '') || ' '}`];
+    case 'mode': {
+      // With no channel and no nick given, the modes are the user's own. `+g`
+      // is modes, not a + channel.
+      const first = rest.split(' ', 1)[0] ?? '';
+      if (!rest || rest === '-reset') return null;
+      return [
+        `MODE ${/^[#&!]/.test(first) || fold(first) === fold(nick) ? '' : `${nick} `}${rest}`,
+      ];
+    }
+    case 'wait': {
+      // `/wait 5; /join #x`. The core delays that one command; Lurker waits,
+      // then goes on.
+      const [, seconds, then] = /^(\d+) *; *(.+)$/s.exec(rest) ?? [];
+      const after = then ? rawLines(then, nick) : null;
+      return after && Number(seconds) > 0 ? [...waits(Number(seconds)), ...after] : after;
+    }
+    default:
+      // Anything else the core sends as it stands (defaultHandler).
+      return NOT_CARRIED.has(name) ? null : [`${word.toUpperCase()}${rest ? ` ${rest}` : ''}`];
+  }
+}
+
+export function connectCommands(
+  label: string,
+  nick: string,
+  lines: string[],
+  warnings: string[],
+): string | null {
+  const out: string[] = [];
+  const left = new Set<string>();
+  for (const line of lines) {
+    const typed = line.trim();
+    if (!typed) continue;
+    const raw = rawLines(typed, nick);
+    if (raw) out.push(...raw);
+    // Only its name: the rest may be a password.
+    else left.add(/^\/\S+/.exec(typed)?.[0].toLowerCase() ?? 'a line that is not a command');
+  }
+  if (left.size) {
+    warnings.push(
+      `${label}: connect commands left out, add them again in Lurker: ${[...left].join(', ')}`,
+    );
+  }
+  return out.join('\n') || null;
 }
 
 const nickOf = (sender: string): string => sender.split('!', 1)[0]!;

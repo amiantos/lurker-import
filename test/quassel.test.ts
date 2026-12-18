@@ -77,7 +77,9 @@ describe('Quassel database', () => {
         sasl_account: 'alice',
         sasl_password: 'hunter 2',
         connect_commands:
-          'PRIVMSG NickServ :IDENTIFY nickpw\nMODE Alice +g\nPRIVMSG Q :hi there\nCAP REQ :x',
+          'PRIVMSG NickServ :IDENTIFY nickpw\nMODE Alice +g\nPRIVMSG Q :hi there\nCAP REQ :x\n' +
+          'WAIT 600\nWAIT 100\nJOIN #late,#later key\nnickserv identify pw\n' +
+          'PRIVMSG bot :\u0001VERSION\u0001\nUMODE +x',
         client_cert: null,
         autoconnect: 1,
       },
@@ -99,7 +101,10 @@ describe('Quassel database', () => {
     const said = report.warnings.join('\n');
     expect(said).toContain('empty: it has no server');
     expect(said).toContain('libera: it has 2 servers. Lurker takes the first, irc.libera.chat');
-    expect(said).toContain('libera: connect commands left out');
+    expect(said).toContain(
+      'libera: connect commands left out, add them again in Lurker: a line that is not a command, /setkey',
+    );
+    expect(JSON.stringify(data)).not.toContain('hunter2');
     expect(said).toContain('certnet: it connected through a proxy');
     expect(said).toContain("certnet: Quassel did not check this server's certificate");
     expect(said).not.toContain('libera: Quassel did not check');
@@ -156,7 +161,10 @@ describe('Quassel history', () => {
       ['Carol', 'message', 'Alice', 'yo'],
       ['#plain', 'message', 'dave', 'plain talk'],
     ]);
-    expect(Object.fromEntries(report.skipped)).toEqual({ 'own nick change': 1 });
+    expect(Object.fromEntries(report.skipped)).toEqual({
+      'own nick change': 1,
+      'from someone ignored': 1,
+    });
   });
 
   it('carries who, whose, and the details of each event', async () => {
