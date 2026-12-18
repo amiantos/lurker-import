@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { EVENT_TYPES } from '../src/archive.ts';
-import { convertFixture, scratchDir } from './convert.ts';
+import { convertFixture, convertLounge, scratchDir } from './convert.ts';
 
 const lurker = process.env.LURKER_DIR && path.resolve(process.env.LURKER_DIR);
 const dir = scratchDir();
@@ -42,6 +42,21 @@ describe.skipIf(!lurker)("Lurker's importer", () => {
       { target: 'Carol[]', state: 'open', messages: 2, unread: 0 },
     ]);
     expect(got.eventHours).toBe(168);
+  }, 60_000);
+
+  it('takes one from The Lounge, host changes included', async () => {
+    const { file, result } = await convertLounge(dir, { keepEvents: true });
+    const got = inLurker(file);
+    expect(got.counts).toMatchObject({ networks: 2, buffers: 7, messages: result.messages });
+    expect(got.buffers).toEqual([
+      { target: '#gone', state: 'closed', messages: 1, unread: 0 },
+      { target: '#Lurker', state: 'open', messages: 14, unread: 0 },
+      { target: '#quiet', state: 'open', messages: 0, unread: 0 },
+      { target: 'Carol[]', state: 'open', messages: 2, unread: 0 },
+      { target: 'Erin', state: 'open', messages: 1, unread: 0 },
+      { target: 'Frank', state: 'open', messages: 0, unread: 0 },
+      { target: 'Gus[', state: 'open', messages: 2, unread: 0 },
+    ]);
   }, 60_000);
 
   it('turns the event limit off with the events kept', async () => {

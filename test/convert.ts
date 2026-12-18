@@ -6,14 +6,16 @@ import os from 'node:os';
 import path from 'node:path';
 import yauzl from 'yauzl';
 import { writeArchive, type WriteOptions, type WriteResult } from '../src/archive.ts';
-import type { ImportSource } from '../src/model.ts';
-import { openSoju, readSoju, type SojuReport } from '../src/sources/soju.ts';
+import type { ImportSource, SourceReport } from '../src/model.ts';
+import { openSoju, readSoju } from '../src/sources/soju.ts';
+import { readLounge } from '../src/sources/thelounge.ts';
+import { writeLoungeFixture } from './loungeFixture.ts';
 import { NOW, writeSojuFixture } from './sojuFixture.ts';
 
 export interface Converted {
   file: string;
   result: WriteResult;
-  report: SojuReport;
+  report: SourceReport;
   source: ImportSource;
 }
 
@@ -39,6 +41,30 @@ export async function convertFixture(
     return { file, result, report, source };
   } finally {
     db.close();
+  }
+}
+
+export async function convertLounge(
+  dir: string,
+  opts: Partial<WriteOptions> & { msgid?: boolean; noId?: boolean } = {},
+): Promise<Converted> {
+  const work = fs.mkdtempSync(path.join(dir, 'run-'));
+  const home = path.join(work, 'thelounge');
+  const file = path.join(work, 'alice.lurk');
+  fs.mkdirSync(home);
+  const { msgid, noId, ...write } = opts;
+  writeLoungeFixture(home, { msgid, noId });
+  const { source, report, close } = readLounge(home, 'alice');
+  try {
+    const result = await writeArchive(file, source, {
+      messages: true,
+      keepEvents: false,
+      now: NOW,
+      ...write,
+    });
+    return { file, result, report, source };
+  } finally {
+    close();
   }
 }
 

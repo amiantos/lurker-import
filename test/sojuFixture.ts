@@ -43,6 +43,8 @@ export function writeSojuFixture(file: string): void {
       (4, NULL, 1, 'irc+insecure://irc.example.org:7000', NULL, NULL, NULL, NULL, NULL, 0),
       (5, 'sock', 1, 'irc+unix:///run/irc', NULL, NULL, NULL, NULL, NULL, 1),
       (6, 'bobnet', 2, 'irc.bob.example', NULL, NULL, NULL, NULL, NULL, 1);
+    UPDATE Network SET sasl_mechanism = 'EXTERNAL', sasl_external_cert = x'01',
+      sasl_external_key = x'02' WHERE id = 4;
     INSERT INTO Channel (network, name, key, detached) VALUES (3, '#Lurker', 'sekrit', 0), (3, '#quiet', NULL, 1);
     INSERT INTO MessageTarget (id, network, target, pinned, muted) VALUES
       (10, 3, '#lurker', 0, 0), (11, 3, '#gone', 0, 0), (12, 3, 'carol{}', 1, 1), (13, 6, '#bob', 0, 0);
