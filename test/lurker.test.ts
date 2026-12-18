@@ -94,9 +94,9 @@ describe.skipIf(!lurker)("Lurker's importer", () => {
     expect(got.counts).toMatchObject({ networks: 3, buffers: 8, messages: result.messages });
     expect(got.buffers).toEqual([
       { target: '#gone', state: 'closed', messages: 1, unread: 0 },
-      { target: '#Lurker', state: 'open', messages: 15, unread: 0 },
+      { target: '#Lurker', state: 'open', messages: 17, unread: 0 },
       { target: '#off', state: 'closed', messages: 0, unread: 0 },
-      { target: '#plain', state: 'closed', messages: 2, unread: 0 },
+      { target: '#plain', state: 'open', messages: 2, unread: 0 },
       { target: '#quiet', state: 'open', messages: 0, unread: 0 },
       { target: 'Carol[]', state: 'open', messages: 2, unread: 0 },
       { target: 'Erin', state: 'open', messages: 1, unread: 0 },

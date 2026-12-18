@@ -22,7 +22,7 @@ LoadModule = log
 
 	<Network libera>
 		Nick = Alice
-		IRCConnectEnabled = true
+		IRCConnectEnabled = on
 		TrustAllCerts = false
 		LoadModule = sasl
 		LoadModule = nickserv
@@ -37,7 +37,7 @@ LoadModule = log
 			Detached = true
 		</Chan>
 		<Chan #off>
-			Disabled = true
+			Disabled = on
 		</Chan>
 	</Network>
 
@@ -46,6 +46,11 @@ LoadModule = log
 		IRCConnectEnabled = false
 		LoadModule = cert
 		Server = irc.plain.example 7000
+		/* an old one
+		Server = irc.old.example 6667
+		*/
+		<Chan plain>
+		</Chan>
 	</Network>
 
 	<Network certnet>
@@ -114,7 +119,7 @@ export function writeZncFixture(dir: string): void {
   registry(path.join(libera, 'sasl', '.registry'), { username: 'alice', password: 'hunter 2' });
   registry(path.join(libera, 'nickserv', '.registry'), { Password: 'nick$$p$&w' });
   registry(path.join(libera, 'perform', '.registry'), {
-    Perform: 'PRIVMSG Q :hi there\nMODE %nick% +g',
+    Perform: 'PRIVMSG Q :hi there\nMODE %nick% +g\nPRIVMSG bot :login %user%',
   });
   // certnet: a certificate, and a password for when the server won't take it.
   registry(path.join(alice, 'networks', 'certnet', 'moddata', 'sasl', '.registry'), {
@@ -163,9 +168,17 @@ export function writeZncFixture(dir: string): void {
   ]);
   // A second place the log module may have written, for the same network.
   const netLogs = path.join(alice, 'networks', 'libera', 'moddata', 'log');
-  log(netLogs, '#lurker', '2026-12-11', ['[01:00:00] <dave> newest']);
+  log(netLogs, '#lurker', '2026-12-11', [
+    '[01:00:00] <dave> newest',
+    '[01:00:01] *** Alice is now known as Ally',
+    '[01:00:02] <Ally> renamed',
+  ]);
   // The module moved from one place to the other in the middle of a day.
-  log(netLogs, '#lurker', '2026-12-10', ['[08:00:05] <dave> from the other folder']);
+  log(netLogs, '#lurker', '2026-12-10', [
+    // Written to both folders while both were loaded.
+    '[08:00:00] <dave> old chat',
+    '[08:00:05] <dave> from the other folder',
+  ]);
   // A nick with a backslash, which the module files under a dash.
   log(logs, 'fr-ed', '2026-12-09', ['[13:00:00] <Fr\\ed> hi', '[13:00:01] <Alice> hi fred']);
   log(path.join(dir, 'users', 'bob', 'moddata', 'log', 'bobnet'), '#bob', '2026-12-10', [

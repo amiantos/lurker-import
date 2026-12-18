@@ -8,6 +8,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { writeArchive, type WriteOptions } from '../src/archive.ts';
 import { chooseOpenDms } from '../src/dms.ts';
 import {
+  isTrue,
   listZncUsers,
   messageFromLine,
   parseConf,
@@ -58,6 +59,29 @@ describe('znc.conf and module settings', () => {
     expect(conf.blocks[0]!.block.values.get('server')).toEqual(['a', 'b c']);
   });
 
+  it('skips block comments, and reads yes and no as ZNC does', () => {
+    const conf = parseConf('/* one line */\nA = 1\n/*\nA = 2\n<User no>\n*/\nB = 3');
+    expect([...conf.values]).toEqual([
+      ['a', ['1']],
+      ['b', ['3']],
+    ]);
+    expect(conf.blocks).toEqual([]);
+    expect(['true', 'on', 'yes', '1', 'x'].map(isTrue)).toEqual([true, true, true, true, true]);
+    expect(['false', 'OFF', 'no', 'n', '0', '00', ''].map(isTrue)).toEqual(Array(7).fill(false));
+  });
+
+  it('uses the login name where no nick is set, and says when logs may be elsewhere', () => {
+    const work = fs.mkdtempSync(path.join(dir, 'bare-'));
+    fs.mkdirSync(path.join(work, 'configs'));
+    fs.writeFileSync(
+      path.join(work, 'configs', 'znc.conf'),
+      '<User j.doe@host>\nLoadModule = log -sanitize $NETWORK/%Y.log\n<Network n>\nServer = h 6667\n</Network>\n</User>',
+    );
+    const { source, report } = readZnc(work, 'j.doe@host');
+    expect(source.networks[0]).toMatchObject({ nick: 'jdoe', username: 'jdoe' });
+    expect(report.warnings.join('\n')).toContain('a path or a time format of its own');
+  });
+
   it('reads a registry as ZNC encodes it', () => {
     const file = path.join(fs.mkdtempSync(path.join(dir, 'reg-')), '.registry');
     fs.writeFileSync(file, 'Password p%40;ss%20;w%c3;%a9;rd\nPerform a%0a;b\n');
@@ -92,7 +116,8 @@ describe('ZNC networks and buffers', () => {
         server_password: 'srv pass',
         sasl_account: 'alice',
         sasl_password: 'hunter 2',
-        connect_commands: 'NICKSERV IDENTIFY nick$$p$&w\nPRIVMSG Q :hi there\nMODE Alice +g',
+        connect_commands:
+          'NICKSERV IDENTIFY nick$$p$&w\nPRIVMSG Q :hi there\nMODE Alice +g\nPRIVMSG bot :login alice',
         autoconnect: 1,
       },
       {
@@ -123,6 +148,8 @@ describe('ZNC networks and buffers', () => {
     expect(said).toContain('libera: it has 2 servers. Lurker takes the first, irc.libera.chat');
     expect(said).toContain('plain: its client certificate was left out');
     expect(said).toContain('certnet: ZNC accepted any certificate');
+    expect(said).toContain('certnet: it has a certificate and a password');
+    expect(said).not.toContain('of its own');
     expect(said).toContain('Detached in ZNC, ordinary open channels in Lurker: #quiet (libera)');
     expect(said).toContain('read as America/New_York time');
     expect(said).not.toContain('bob');
@@ -139,7 +166,8 @@ describe('ZNC networks and buffers', () => {
       { target: 'Carol[]', kind: 'dm', state: 'open' },
       { target: 'Erin', kind: 'dm', state: 'open' },
       { target: 'Fr\\ed', kind: 'dm', state: 'open' },
-      { target: '#plain', kind: 'channel', state: 'closed' },
+      // `<Chan plain>`: ZNC gives it the #.
+      { target: '#plain', kind: 'channel', state: 'open', autojoin: 1 },
     ]);
     expect(data.buffers).toHaveLength(8);
   });
@@ -180,6 +208,14 @@ describe('ZNC log lines', () => {
     expect(utc('2026-07-01', '23:30:00', 'Asia/Kolkata')).toBe('2026-07-01T18:00:00.000Z');
     expect(utc('2026-07-01', '09:00:00', 'UTC')).toBe('2026-07-01T09:00:00.000Z');
     expect(utc('2026-07-01', '25:00:00', 'UTC')).toBeUndefined();
+    // Half past one happens twice the night the clocks go back.
+    const ny = 'America/New_York';
+    const first = zonedToUtc('2026-11-01', '01:30:00', ny)!;
+    expect(first.toISOString()).toBe('2026-11-01T05:30:00.000Z');
+    const again = zonedToUtc('2026-11-01', '01:30:00', ny, Date.parse('2026-11-01T05:59:00Z'));
+    expect(again?.toISOString()).toBe('2026-11-01T06:30:00.000Z');
+    const earlier = zonedToUtc('2026-12-10', '08:00:00', ny, Date.parse('2026-12-10T13:00:05Z'));
+    expect(earlier?.toISOString()).toBe('2026-12-10T13:00:00.000Z');
   });
 });
 
@@ -210,6 +246,8 @@ describe('ZNC history', () => {
       ['#Lurker', 'message', 'café'],
       ['#Lurker', 'message', 'late at night'],
       ['#Lurker', 'message', 'newest'],
+      ['#Lurker', 'nick', null],
+      ['#Lurker', 'message', 'renamed'],
     ]);
     // The join in July.
     expect(result.oldEventsDropped).toBe(1);
@@ -259,6 +297,9 @@ describe('ZNC history', () => {
     expect(said('hey')).toMatchObject({ self: 0 });
     expect(said('hi')).toMatchObject({ nick: 'Fr\\ed', self: 0 });
     expect(said('hi fred')).toMatchObject({ self: 1 });
+    // After the nick change the log itself records.
+    expect(said('renamed')).toMatchObject({ nick: 'Ally', self: 1 });
+    expect(messages.filter((m) => m.text === 'old chat')).toHaveLength(1);
   });
 
   it('says so when the log module was never loaded', () => {
@@ -270,7 +311,7 @@ describe('ZNC history', () => {
     const { source, messageCount } = readZnc(work, 'alice');
     expect(messageCount).toBe(0);
     expect([...source.messages()]).toEqual([]);
-    expect(source.buffers.map((b) => b.target)).toEqual(['#Lurker', '#quiet', '#off']);
+    expect(source.buffers.map((b) => b.target)).toEqual(['#Lurker', '#quiet', '#off', '#plain']);
   });
 });
 

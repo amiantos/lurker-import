@@ -20,7 +20,7 @@ npm start -- halloy /path/to/halloy
 
 For The Lounge, give it the folder with `config.js` in it: `~/.thelounge`, or the folder mounted at `/var/opt/thelounge` in Docker. History comes from its SQLite storage, not the text logs.
 
-For ZNC, history comes from the log module's files, so there is none unless that module was loaded. Their times have no time zone: `--timezone Europe/Berlin` says which they were written in, when it isn't the ZNC user's own setting or this computer's.
+For ZNC, history comes from the log module's files, so there is none unless that module was loaded. Their times have no time zone: `--timezone Europe/Berlin` says which they were written in, when it isn't the ZNC user's own setting or this computer's. Logs kept under a custom path or time format aren't read.
 
 For Halloy, give it the folder with `config.toml` in it. Only history for servers still in `config.toml` comes across, and not for networks reached through a bouncer: import from the bouncer instead.
 

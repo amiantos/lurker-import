@@ -34,9 +34,14 @@ export interface Block {
 export function parseConf(text: string): Block {
   const root: Block = { values: new Map(), blocks: [] };
   const stack = [root];
+  let commented = false;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     const here = stack.at(-1)!;
+    if (commented || line.startsWith('/*')) {
+      commented = !line.endsWith('*/');
+      continue;
+    }
     if (!line || line.startsWith('//')) continue;
     const open = /^<([A-Za-z]+)(?:\s+(.*?))?\s*>$/.exec(line);
     if (open) {
@@ -56,7 +61,9 @@ export function parseConf(text: string): Block {
 }
 
 const one = (block: Block, key: string): string => block.values.get(key)?.[0] ?? '';
-const isTrue = (value: string): boolean => /^(true|yes|1)$/i.test(value);
+/** As CString::ToBool has it: anything but nothing, zeroes and these words. */
+export const isTrue = (value: string): boolean =>
+  value.trim().replace(/^0+|0+$/g, '') !== '' && !/^(false|off|no|n)$/i.test(value.trim());
 const inside = (block: Block, tag: string): { name: string; block: Block }[] =>
   block.blocks.filter((child) => child.tag === tag);
 
@@ -118,7 +125,8 @@ interface Window {
 }
 
 export function readZnc(dir: string, username: string, opts: { timezone?: string } = {}): ZncRead {
-  const user = inside(readConf(dir), 'user').find((u) => u.name === username)?.block;
+  const conf = readConf(dir);
+  const user = inside(conf, 'user').find((u) => u.name === username)?.block;
   if (!user) throw new SourceError(`no ZNC user named ${username}`);
   // The name is a folder name from here on.
   if (!/^[\w.@-]+$/.test(username) || username.startsWith('.')) {
@@ -134,6 +142,10 @@ export function readZnc(dir: string, username: string, opts: { timezone?: string
 
   const report: SourceReport = { warnings: [], skipped: new Map() };
   const networks: ImportNetwork[] = [];
+  // `LoadModule = log <a path, a time format>`: files this doesn't know to find.
+  const logArgs = (from: Block): boolean =>
+    (from.values.get('loadmodule') ?? []).some((line) => /^log\s+\S/.test(line));
+  let customLog = logArgs(conf) || logArgs(user);
   const windows: Window[] = [];
   const detached: string[] = [];
 
@@ -141,28 +153,29 @@ export function readZnc(dir: string, username: string, opts: { timezone?: string
     const id = networks.length + 1;
     const safe = /^[\w.-]+$/.test(name) && !name.startsWith('.');
     const netDir = safe ? path.join(userDir, 'networks', name) : null;
-    const network = readNetwork(id, name, user, block, userDir, netDir, report.warnings);
+    const network = readNetwork(id, name, username, user, block, userDir, netDir, report.warnings);
     if (!network) continue;
     networks.push(network);
     // Each as ZNC picks it: the network's own, else the user's. Not the user's
     // as well: on a network with another nick, theirs may be somebody else.
-    const own = new Set(
-      [network.nick, one(block, 'altnick') || one(user, 'altnick')].filter(Boolean).map(fold),
-    );
+    const altnick = one(block, 'altnick') || one(user, 'altnick') || cleanName(username);
+    const own = new Set([network.nick, altnick].map(fold));
+    customLog ||= logArgs(block);
     const byKey = new Map<string, Window>();
     for (const chan of inside(block, 'chan')) {
-      if (!isChannel(chan.name)) continue;
+      // A name with no prefix is a # channel (CChan's constructor).
+      const target = isChannel(chan.name) ? chan.name : `#${chan.name}`;
       // Disabled is a channel ZNC stopped joining: kept, and not joined.
       const joined = !isTrue(one(chan.block, 'disabled'));
       const buffer: ImportBuffer = {
         networkId: id,
-        target: chan.name,
+        target,
         open: joined,
         autojoin: joined,
         key: one(chan.block, 'key') || null,
       };
-      byKey.set(windowKey(chan.name), { buffer, days: new Map(), own });
-      if (isTrue(one(chan.block, 'detached'))) detached.push(`${chan.name} (${name})`);
+      byKey.set(windowKey(target), { buffer, days: new Map(), own });
+      if (isTrue(one(chan.block, 'detached'))) detached.push(`${target} (${name})`);
     }
     // The log module can be loaded for everybody, for the user or for the
     // network, and each keeps its files in its own place.
@@ -192,6 +205,12 @@ export function readZnc(dir: string, username: string, opts: { timezone?: string
     windows.push(...byKey.values());
   }
   if (networks.length === 0) throw new SourceError(`${username} has no networks Lurker can use`);
+  if (customLog) {
+    report.warnings.push(
+      'The log module was given a path or a time format of its own. Only logs in its ' +
+        'usual layout are read, so history may be missing',
+    );
+  }
   if (detached.length) {
     report.warnings.push(
       `Detached in ZNC, ordinary open channels in Lurker: ${detached.join(', ')}`,
@@ -208,7 +227,7 @@ export function readZnc(dir: string, username: string, opts: { timezone?: string
     if (!lastDay) continue;
     // A DM's real name is in the lines the other person sent: the folder's is
     // lowercased. And when it was last used, for choosing which DMs open.
-    const lines = readDay(window, lastDay, zone, () => {});
+    const lines = readDay({ ...window, own: new Set(window.own) }, lastDay, zone, () => {});
     const last = lines.at(-1);
     if (last) window.buffer.lastAt = last.time;
     if (!isChannel(window.buffer.target)) {
@@ -253,6 +272,7 @@ function subfolders(dir: string): string[] {
 function readNetwork(
   id: number,
   name: string,
+  username: string,
   user: Block,
   block: Block,
   userDir: string,
@@ -267,11 +287,8 @@ function readNetwork(
     return null;
   }
   const own = (key: string): string => one(block, key) || one(user, key);
-  const nick = own('nick');
-  if (!nick) {
-    warnings.push(`${name}: it has no nick, so it was left out`);
-    return null;
-  }
+  // With no nick set anywhere ZNC uses the login name (CUser::GetNick).
+  const nick = own('nick') || cleanName(username);
   const tls = port.startsWith('+');
   if (servers.length > 1) {
     warnings.push(`${name}: it has ${servers.length} servers. Lurker takes the first, ${host}`);
@@ -287,8 +304,9 @@ function readNetwork(
   const words: Record<string, string> = {
     nick,
     defnick: nick,
-    altnick: own('altnick'),
-    ident: own('ident'),
+    altnick: own('altnick') || cleanName(username),
+    ident: own('ident') || cleanName(username),
+    user: username,
     realname: own('realname'),
     network: name,
   };
@@ -340,6 +358,12 @@ function readNetwork(
   }
   // With no mechanisms named the module tries EXTERNAL, then PLAIN.
   if (sasl.get('password') && (mechanisms.length === 0 || mechanisms.includes('PLAIN'))) {
+    if (network.clientCert) {
+      warnings.push(
+        `${name}: it has a certificate and a password. ZNC tried the certificate first; ` +
+          'Lurker signs in with the password',
+      );
+    }
     network.saslAccount = sasl.get('username') || nick;
     network.saslPassword = sasl.get('password')!;
   }
@@ -368,23 +392,37 @@ function pemBlocks(text: string, label: string): string | null {
 
 // --- logs ------------------------------------------------------------------
 
+/** CUser::MakeCleanUserName. */
+const cleanName = (username: string): string => username.split('@', 1)[0]!.replaceAll('.', '');
+
 const localZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
+const formats = new Map<string, Intl.DateTimeFormat>();
+function formatFor(zone: string): Intl.DateTimeFormat {
+  let format = formats.get(zone);
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    formats.set(zone, format);
+  }
+  return format;
+}
+
 /** A wall-clock time in a zone, as UTC. An hour that happens twice, when the
- *  clocks go back, is taken as the first of the two. */
-export function zonedToUtc(day: string, clock: string, zone: string): Date | null {
+ *  clocks go back, is the first of the two unless that is before `after`, the
+ *  line above it in the log. */
+export function zonedToUtc(day: string, clock: string, zone: string, after?: number): Date | null {
   const wanted = Date.parse(`${day}T${clock}Z`);
   if (Number.isNaN(wanted)) return null;
-  const format = new Intl.DateTimeFormat('en-US', {
-    timeZone: zone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  const format = formatFor(zone);
   const shown = (at: number): number => {
     const part = Object.fromEntries(format.formatToParts(at).map((p) => [p.type, p.value]));
     return Date.parse(
@@ -394,6 +432,7 @@ export function zonedToUtc(day: string, clock: string, zone: string): Date | nul
   // What the zone's clock shows at a guess says how far off the guess is.
   let at = wanted;
   for (let i = 0; i < 3; i++) at -= shown(at) - wanted;
+  if (after !== undefined && at < after && shown(at + 3_600_000) === wanted) at += 3_600_000;
   return new Date(at);
 }
 
@@ -404,11 +443,25 @@ function readDay(
   skip: (why: string) => void,
 ): ImportMessage[] {
   const files = window.days.get(day) ?? [];
-  const lines = files.flatMap((file) => readFileLines(window, file, day, zone, skip));
-  // Two files for one day are two halves of it, or two spellings of one name.
-  return files.length > 1
-    ? lines.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0))
-    : lines;
+  if (files.length === 1) return readFileLines(window, files[0]!, day, zone, skip);
+  // Two files for one day are two halves of it, two spellings of one name, or
+  // the log module loaded twice and writing every line to both.
+  const lines: ImportMessage[] = [];
+  const seen = new Map<string, number>();
+  for (const file of files) {
+    const before = new Map(seen);
+    for (const line of readFileLines(window, file, day, zone, skip)) {
+      const key = JSON.stringify([line.time, line.type, line.nick, line.text, line.extra]);
+      const had = before.get(key) ?? 0;
+      if (had > 0) {
+        before.set(key, had - 1);
+        continue;
+      }
+      lines.push(line);
+      seen.set(key, (seen.get(key) ?? 0) + 1);
+    }
+  }
+  return lines.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
 }
 
 function readFileLines(
@@ -427,6 +480,7 @@ function readFileLines(
   }
   const { buffer, own } = window;
   const dm = !isChannel(buffer.target);
+  let last: number | undefined;
   let from = 0;
   while (from < bytes.length) {
     let to = bytes.indexOf(10, from);
@@ -437,11 +491,12 @@ function readFileLines(
     if (!line) continue;
     // The module's own timestamp. A log with another format can't be placed.
     const stamped = /^\[(\d{2}:\d{2}:\d{2})\] (.*)$/s.exec(line);
-    const time = stamped && zonedToUtc(day, stamped[1]!, zone);
+    const time = stamped && zonedToUtc(day, stamped[1]!, zone, last);
     if (!stamped || !time) {
       skip('no time');
       continue;
     }
+    last = time.getTime();
     const body = messageFromLine(stamped[2]!, buffer.target);
     if ('skipped' in body) {
       skip(body.skipped);
@@ -454,6 +509,10 @@ function readFileLines(
         ? { ...body.extra, selfKicked: own.has(fold(String(body.extra.kicked))) }
         : body.extra;
     out.push({ ...body, self, extra, buffer, time: time.toISOString() });
+    // The user's new nick is theirs from here on.
+    if (body.type === 'nick' && own.has(fold(body.nick)) && body.extra?.newNick) {
+      own.add(fold(String(body.extra.newNick)));
+    }
   }
   return out;
 }
