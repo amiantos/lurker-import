@@ -8,11 +8,67 @@ import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { EVENT_DAYS, writeArchive } from './archive.ts';
 import { DM_CHOICES, type DmChoice, RECENT_DAYS, chooseOpenDms, staleDms } from './dms.ts';
-import { SojuError, countSojuMessages, listSojuUsers, openSoju, readSoju } from './sources/soju.ts';
+import { type ImportSource, SourceError, type SourceReport } from './model.ts';
+import { countSojuMessages, listSojuUsers, openSoju, readSoju } from './sources/soju.ts';
+import { listLoungeUsers, readLounge } from './sources/thelounge.ts';
+
+interface Opened {
+  users: string[];
+  read: (user: string) => { source: ImportSource; report: SourceReport; messageCount: number };
+  close: () => void;
+}
+
+interface Source {
+  /** What the user calls it. */
+  label: string;
+  /** What to point it at, for the error when that is missing. */
+  wants: string;
+  open: (file: string) => Opened;
+  /** Why a user with networks might have no history. */
+  noHistory?: string;
+}
+
+const SOURCES: Record<string, Source> = {
+  soju: {
+    label: 'soju',
+    wants: "soju's database",
+    noHistory:
+      'There is no history in this database. If soju uses "message-store fs", it is in log ' +
+      "files, which this can't read yet",
+    open(file) {
+      const db = openSoju(file);
+      return {
+        users: listSojuUsers(db),
+        read: (user) => ({ ...readSoju(db, user), messageCount: countSojuMessages(db, user) }),
+        close: () => db.close(),
+      };
+    },
+  },
+  thelounge: {
+    label: 'The Lounge',
+    wants: "The Lounge's folder",
+    open(dir) {
+      const closers: (() => void)[] = [];
+      return {
+        users: listLoungeUsers(dir),
+        read(user) {
+          const { close, ...read } = readLounge(dir, user);
+          closers.push(close);
+          return read;
+        },
+        close: () => closers.forEach((close) => close()),
+      };
+    },
+  },
+};
 
 const USAGE = `Convert another IRC client's history and settings into a file Lurker can import.
 
   lurker-import soju <main.db> [--user <name>] [-o <file.lurk>]
+  lurker-import thelounge <folder> [--user <name>] [-o <file.lurk>]
+
+For The Lounge, <folder> is the one with config.js in it: ~/.thelounge, or the
+folder mounted at /var/opt/thelounge in Docker.
 
 Options
   --user <name>     Whose data to convert. Needed when there is more than one user.
@@ -25,7 +81,7 @@ Options
                     all, or none. The others come in closed, history included.
   -h, --help
 
-If soju is running, stop it or convert a backup of its database.`;
+If the other client is running, stop it or convert a copy of its files.`;
 
 /** MAX_IMPORT_BYTES in lurker/server/services/uploadLimits.ts. */
 const MAX_IMPORT_BYTES = 500 * 1024 * 1024;
@@ -93,32 +149,34 @@ async function main(): Promise<void> {
     return;
   }
   const [sourceName, file, ...extra] = positionals;
-  if (sourceName !== 'soju')
-    throw new UsageError(`can't import from "${sourceName}" yet, only soju`);
-  if (!file || extra.length) throw new UsageError("give it one file: soju's database");
+  const kind = Object.hasOwn(SOURCES, sourceName!) ? SOURCES[sourceName!]! : undefined;
+  if (!kind) {
+    throw new UsageError(
+      `can't import from "${sourceName}" yet, only ${Object.keys(SOURCES).join(' and ')}`,
+    );
+  }
+  if (!file || extra.length) throw new UsageError(`give it one path: ${kind.wants}`);
 
   const openDms = DM_CHOICES.find((choice) => choice === values['open-dms']);
   if (values['open-dms'] !== undefined && !openDms) {
     throw new UsageError(`--open-dms takes ${DM_CHOICES.join(', ')}`);
   }
 
-  const db = openSoju(file);
+  const opened = kind.open(file);
   try {
-    const users = listSojuUsers(db);
+    const { users } = opened;
+    if (users.length === 0) throw new SourceError(`no users in ${file}`);
     const user = values.user ?? (users.length === 1 ? users[0]! : await askUser(users));
 
-    const { source, report } = readSoju(db, user);
+    const { source, report, messageCount } = opened.read(user);
     const output = values.output ?? `${user.replace(/[/\\]/g, '-')}.lurk`;
     if (fs.existsSync(output)) throw new UsageError(`${output} already exists`);
     if (!fs.existsSync(path.dirname(output))) {
       throw new UsageError(`there is no folder ${path.dirname(output)}`);
     }
 
-    if (values.messages && countSojuMessages(db, user) === 0) {
-      report.warnings.push(
-        'There is no history in this database. If soju uses "message-store fs", it is in log ' +
-          "files, which this can't read yet",
-      );
+    if (values.messages && messageCount === 0 && kind.noHistory) {
+      report.warnings.push(kind.noHistory);
     }
     const now = new Date();
     const stale = staleDms(source.buffers, now).length;
@@ -155,18 +213,18 @@ async function main(): Promise<void> {
     for (const warning of report.warnings) console.log(`! ${warning}.`);
     console.log(
       '\nIn Lurker, sign in to a new account and import it under Settings > data.\n' +
-        'Disconnect soju first, or the two will fight over your nick.\n' +
+        `Disconnect ${kind.label} first, or the two will fight over your nick.\n` +
         'The file has your network passwords in it, unencrypted. Delete it when you are done.',
     );
   } finally {
-    db.close();
+    opened.close();
   }
 }
 
 try {
   await main();
 } catch (err) {
-  const known = err instanceof UsageError || err instanceof SojuError;
+  const known = err instanceof UsageError || err instanceof SourceError;
   console.error(known ? `lurker-import: ${err.message}` : err);
   process.exitCode = 1;
 }

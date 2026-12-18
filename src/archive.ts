@@ -15,7 +15,14 @@ const EXPORT_FORMAT_VERSION = 2;
 
 /** Lurker deletes these after `data.retention.event_hours` (a week unless the
  *  user changed it): EARLY_PRUNE_TYPES in lurker/shared/eventFilter.ts. */
-export const EVENT_TYPES: ReadonlySet<string> = new Set(['join', 'part', 'quit', 'nick', 'mode']);
+export const EVENT_TYPES: ReadonlySet<string> = new Set([
+  'join',
+  'part',
+  'quit',
+  'nick',
+  'mode',
+  'chghost',
+]);
 export const EVENT_DAYS = 7;
 
 export interface WriteOptions {

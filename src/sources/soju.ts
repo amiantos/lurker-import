@@ -6,17 +6,16 @@
 
 import { DatabaseSync } from 'node:sqlite';
 import { decodeText, fold, isChannel, messageFromLine } from '../irc.ts';
-import type { ImportBuffer, ImportMessage, ImportNetwork, ImportSource } from '../model.ts';
+import {
+  type ImportBuffer,
+  type ImportMessage,
+  type ImportNetwork,
+  type ImportSource,
+  SourceError,
+  type SourceReport,
+} from '../model.ts';
 
 type Row = Record<string, unknown>;
-
-export interface SojuReport {
-  warnings: string[];
-  /** Stored lines with no Lurker equivalent, by why. Filled as messages() runs. */
-  skipped: Map<string, number>;
-}
-
-export class SojuError extends Error {}
 
 export function openSoju(file: string): DatabaseSync {
   let db: DatabaseSync | undefined;
@@ -27,7 +26,7 @@ export function openSoju(file: string): DatabaseSync {
     return db;
   } catch (err) {
     db?.close();
-    throw new SojuError(`${file} can't be read as a soju database: ${(err as Error).message}`);
+    throw new SourceError(`${file} can't be read as a soju database: ${(err as Error).message}`);
   }
 }
 
@@ -41,11 +40,11 @@ export function listSojuUsers(db: DatabaseSync): string[] {
 export function readSoju(
   db: DatabaseSync,
   username: string,
-): { source: ImportSource; report: SojuReport } {
+): { source: ImportSource; report: SourceReport } {
   const user = db.prepare('SELECT * FROM User WHERE username = ?').get(username);
-  if (!user) throw new SojuError(`no soju user named ${username}`);
+  if (!user) throw new SourceError(`no soju user named ${username}`);
 
-  const report: SojuReport = { warnings: [], skipped: new Map() };
+  const report: SourceReport = { warnings: [], skipped: new Map() };
   const networks: ImportNetwork[] = [];
   const buffers = new Map<string, ImportBuffer>();
   const ownNicks = new Map<number, Set<string>>();
@@ -120,7 +119,7 @@ export function readSoju(
       if (t.blocked) notCarried.blocked.push(`${buffer.target} (${network.name})`);
     }
   }
-  if (networks.length === 0) throw new SojuError(`${username} has no networks Lurker can use`);
+  if (networks.length === 0) throw new SourceError(`${username} has no networks Lurker can use`);
 
   const tell = (names: string[], what: string): void => {
     if (names.length) report.warnings.push(`${what}: ${names.join(', ')}`);

@@ -58,7 +58,8 @@ export interface MessageBody {
     | 'kick'
     | 'nick'
     | 'topic'
-    | 'mode';
+    | 'mode'
+    | 'chghost';
   nick: string;
   text?: string | null;
   self?: boolean;
@@ -83,3 +84,12 @@ export interface ImportSource {
    *  rows are inserted, not by their time. */
   messages: () => Iterable<ImportMessage>;
 }
+
+export interface SourceReport {
+  warnings: string[];
+  /** Stored lines with no Lurker equivalent, by why. Filled as messages() runs. */
+  skipped: Map<string, number>;
+}
+
+/** Something wrong with what the user pointed at: shown without a stack. */
+export class SourceError extends Error {}
