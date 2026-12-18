@@ -47,14 +47,15 @@ describe.skipIf(!lurker)("Lurker's importer", () => {
   it('takes one from The Lounge, host changes included', async () => {
     const { file, result } = await convertLounge(dir, { keepEvents: true });
     const got = inLurker(file);
-    expect(got.counts).toMatchObject({ networks: 2, buffers: 6, messages: result.messages });
+    expect(got.counts).toMatchObject({ networks: 2, buffers: 7, messages: result.messages });
     expect(got.buffers).toEqual([
       { target: '#gone', state: 'closed', messages: 1, unread: 0 },
-      { target: '#Lurker', state: 'open', messages: 12, unread: 0 },
+      { target: '#Lurker', state: 'open', messages: 14, unread: 0 },
       { target: '#quiet', state: 'open', messages: 0, unread: 0 },
       { target: 'Carol[]', state: 'open', messages: 2, unread: 0 },
-      { target: 'Erin', state: 'closed', messages: 1, unread: 0 },
+      { target: 'Erin', state: 'open', messages: 1, unread: 0 },
       { target: 'Frank', state: 'open', messages: 0, unread: 0 },
+      { target: 'Gus[', state: 'open', messages: 2, unread: 0 },
     ]);
   }, 60_000);
 

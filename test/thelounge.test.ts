@@ -9,7 +9,7 @@ import { chooseOpenDms } from '../src/dms.ts';
 import { connectCommands, listLoungeUsers, readLounge } from '../src/sources/thelounge.ts';
 import { convertLounge, scratchDir, unzip } from './convert.ts';
 import { writeLoungeFixture } from './loungeFixture.ts';
-import { NOW } from './sojuFixture.ts';
+import { NOW, daysAgo } from './sojuFixture.ts';
 
 const dir = scratchDir();
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -70,10 +70,12 @@ describe('The Lounge networks and buffers', () => {
       // Nothing was ever said in it: open, as The Lounge had it.
       { target: 'Frank', kind: 'dm', state: 'open' },
       { target: '#gone', kind: 'channel', state: 'closed', autojoin: 0 },
-      // Its casing comes from the line Erin sent.
-      { target: 'Erin', kind: 'dm', state: 'closed' },
+      // Closed in The Lounge. Its casing comes from the line Erin sent, and
+      // whether it opens is for the user's choice of DMs to say.
+      { target: 'Erin', kind: 'dm', state: 'open' },
+      { target: 'Gus[', kind: 'dm', state: 'open' },
     ]);
-    expect(data.buffers).toHaveLength(6);
+    expect(data.buffers).toHaveLength(7);
   });
 
   it('names what it could not carry over, without the password in a command', async () => {
@@ -178,6 +180,7 @@ describe('The Lounge history', () => {
       ['message', 'old chat'],
       ['kick', 'bye'],
       ['topic', 'the topic'],
+      ['kick', 'out'],
       ['quit', 'gone fishing'],
       ['mode', '+o-b dave *!*@x'],
       ['action', 'waves'],
@@ -187,7 +190,8 @@ describe('The Lounge history', () => {
       ['chghost', null],
       ['message', 'newest'],
     ]);
-    expect(result.oldEventsDropped).toBe(1);
+    // The join and the host change from a year ago.
+    expect(result.oldEventsDropped).toBe(2);
     expect(Object.fromEntries(report.skipped)).toEqual({
       away: 1,
       unreadable: 1,
@@ -205,9 +209,15 @@ describe('The Lounge history', () => {
       extra: { account: 'dave_acct' },
       self: 0,
     });
-    expect(one('kick')).toMatchObject({ nick: 'op', extra: { kicked: 'dave', selfKicked: false } });
+    expect(messages.filter((m) => m.type === 'kick').map((m) => m.extra)).toEqual([
+      { kicked: 'dave', selfKicked: false },
+      { kicked: 'Alice', selfKicked: true },
+    ]);
     expect(one('nick')?.extra).toEqual({ newNick: 'dave2' });
-    expect(one('chghost')?.extra).toEqual({ newIdent: '', newHost: 'user/dave' });
+    expect(messages.filter((m) => m.type === 'chghost').map((m) => m.extra)).toEqual([
+      { newIdent: 'd', newHost: 'old/host' },
+      { newIdent: '', newHost: 'user/dave' },
+    ]);
     expect(one('mode')?.extra.modes).toEqual([
       { mode: '+o', param: 'dave', kind: 'prefix' },
       { mode: '-b', param: '*!*@x', kind: 'list' },
@@ -228,6 +238,19 @@ describe('The Lounge history', () => {
       ['old chat', 'm1'],
       ['newest', 'm3'],
     ]);
+  });
+
+  it('reads a database from before The Lounge numbered its rows', async () => {
+    const { messages } = await contents({ noId: true });
+    expect(messages.map((m) => m.text)).toEqual((await contents()).messages.map((m) => m.text));
+  });
+
+  it("knows a DM's last line when it was stored under two names", async () => {
+    const { source } = await convertLounge(dir);
+    const gus = source.buffers.find((buffer) => buffer.target === 'Gus[')!;
+    expect(gus.lastAt).toBe(daysAgo(1));
+    chooseOpenDms(source.buffers, 'recent', NOW);
+    expect(gus.open).toBe(true);
   });
 
   it('works with no history database, and says why', async () => {
@@ -274,7 +297,7 @@ describe('The Lounge folder', () => {
       });
     expect(() => run('-o', out)).toThrow('say which user with --user: alice, bob');
     const said = run('--user', 'alice', '-o', out);
-    expect(said).toContain('2 networks, 6 buffers');
+    expect(said).toContain('2 networks, 7 buffers');
     expect(said).toContain('Disconnect The Lounge first');
     const data = JSON.parse((await unzip(out)).get('data.json')!);
     expect(data.users).toEqual([{ username: 'alice' }]);

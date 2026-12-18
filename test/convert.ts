@@ -46,14 +46,14 @@ export async function convertFixture(
 
 export async function convertLounge(
   dir: string,
-  opts: Partial<WriteOptions> & { msgid?: boolean } = {},
+  opts: Partial<WriteOptions> & { msgid?: boolean; noId?: boolean } = {},
 ): Promise<Converted> {
   const work = fs.mkdtempSync(path.join(dir, 'run-'));
   const home = path.join(work, 'thelounge');
   const file = path.join(work, 'alice.lurk');
   fs.mkdirSync(home);
-  const { msgid, ...write } = opts;
-  writeLoungeFixture(home, { msgid });
+  const { msgid, noId, ...write } = opts;
+  writeLoungeFixture(home, { msgid, noId });
   const { source, report, close } = readLounge(home, 'alice');
   try {
     const result = await writeArchive(file, source, {

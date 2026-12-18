@@ -106,10 +106,10 @@ export function readLounge(dir: string, username: string): LoungeRead {
   function* messages(): Generator<ImportMessage> {
     if (!db) return;
     const msgid = tableHas(db, 'messages', 'msgid') ? 'msgid' : 'NULL';
-    // By time: ids are in the order lines were stored, and a replayed backlog
+    // By time: rows are in the order lines were stored, and a replayed backlog
     // is stored late.
     const rows = db.prepare(
-      `SELECT network, channel, time, type, msg, ${msgid} AS msgid FROM messages ORDER BY time, id`,
+      `SELECT network, channel, time, type, msg, ${msgid} AS msgid FROM messages ORDER BY time, rowid`,
     );
     for (const row of rows.iterate()) {
       const network = byUuid.get(str(row.network));
@@ -196,13 +196,18 @@ function readTargets(
     count += Number(row.n);
     const key = bufferKey(network.id, stored);
     if (!buffers.has(key)) {
-      // Not in the user's list any more: a channel they left, a DM they closed.
+      // Not in the user's list any more: a channel they left, or a DM they closed,
+      // which opens again if it is one the user asks to have open.
       const channel = isChannel(stored);
       const target = channel ? stored : str(sender.get(str(row.network), stored)?.nick) || stored;
-      buffers.set(key, { networkId: network.id, target, open: false });
+      buffers.set(key, { networkId: network.id, target, open: !channel });
     }
+    // Two stored names can be one buffer: `nick[` and `nick{`.
+    const buffer = buffers.get(key)!;
     const last = new Date(Number(row.last));
-    if (!Number.isNaN(last.getTime())) buffers.get(key)!.lastAt = last.toISOString();
+    if (!Number.isNaN(last.getTime()) && !(buffer.lastAt! >= last.toISOString())) {
+      buffer.lastAt = last.toISOString();
+    }
   }
   if (orphaned) {
     warnings.push(
@@ -385,15 +390,16 @@ export function messageFromRow(
       return { ...base, type, extra: account ? { account } : null };
     }
     case 'part':
-      // With no reason given, The Lounge stores the channel's name as one.
+      // With no reason given, what The Lounge stores as one is the channel's name.
       return { ...base, type, text: text && fold(text) !== fold(target) ? text : null };
     case 'quit':
       return { ...base, type, text: text || null };
     case 'kick': {
       const kicked = str(obj(msg.target).nick);
       if (!kicked) return { skipped: 'unreadable' };
-      // Whether it was this user isn't stored, and their nick then isn't known.
-      return { ...base, type, text: text || null, extra: { kicked, selfKicked: false } };
+      // The Lounge highlights a kick only when it is this user's own.
+      const extra = { kicked, selfKicked: Boolean(msg.highlight) };
+      return { ...base, type, text: text || null, extra };
     }
     case 'nick': {
       const newNick = str(msg.new_nick);

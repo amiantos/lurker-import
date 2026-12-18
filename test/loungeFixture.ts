@@ -15,7 +15,10 @@ const at = (days: number): number => NOW.getTime() - days * 86_400_000;
 /** alice: libera (two channels, a left channel, an open DM, a closed DM), a
  *  network with a client certificate that she disconnected, one with no host.
  *  Her history also has a network she removed. bob only has a user file. */
-export function writeLoungeFixture(dir: string, opts: { msgid?: boolean } = {}): void {
+export function writeLoungeFixture(
+  dir: string,
+  opts: { msgid?: boolean; noId?: boolean } = {},
+): void {
   for (const sub of ['users', 'logs', 'certificates']) fs.mkdirSync(path.join(dir, sub));
   const alice = {
     password: '$2a$11$not-a-real-hash',
@@ -71,7 +74,7 @@ export function writeLoungeFixture(dir: string, opts: { msgid?: boolean } = {}):
 
   const db = new DatabaseSync(path.join(dir, 'logs', 'alice.sqlite3'));
   db.exec(
-    `CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, network TEXT, channel TEXT,
+    `CREATE TABLE messages (${opts.noId ? '' : 'id INTEGER PRIMARY KEY AUTOINCREMENT, '}network TEXT, channel TEXT,
        time INTEGER, type TEXT, msg TEXT${opts.msgid ? ', msgid TEXT' : ''})`,
   );
   const insert = db.prepare(
@@ -125,6 +128,16 @@ export function writeLoungeFixture(dir: string, opts: { msgid?: boolean } = {}):
     self: true,
   });
   add(LIBERA, 'erin', 2, 'notice', { from: { mode: '', nick: 'Erin' }, text: 'psst' });
+  add(LIBERA, '#lurker', 396, 'chghost', { from: dave, new_ident: 'd', new_host: 'old/host' });
+  add(LIBERA, '#lurker', 395, 'kick', {
+    from: { mode: '@', nick: 'op' },
+    target: { mode: '', nick: 'Alice' },
+    text: 'out',
+    highlight: true,
+  });
+  // One buffer under two stored names, the older of them read last.
+  add(LIBERA, 'gus[', 1, 'message', { from: { mode: '', nick: 'Gus[' }, text: 'new' });
+  add(LIBERA, 'gus{', 100, 'message', { from: { mode: '', nick: 'gus{' }, text: 'old' });
   add(REMOVED, '#old', 10, 'message', { from: dave, text: 'a network she removed' });
   db.close();
 }
