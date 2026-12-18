@@ -10,9 +10,11 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { EVENT_TYPES, writeArchive } from '../src/archive.ts';
 import { readHalloy } from '../src/sources/halloy.ts';
+import { readZnc } from '../src/sources/znc.ts';
 import { convertFixture, convertLounge, scratchDir } from './convert.ts';
 import { writeHalloyFixture } from './halloyFixture.ts';
 import { NOW } from './sojuFixture.ts';
+import { writeZncFixture } from './zncFixture.ts';
 
 const lurker = process.env.LURKER_DIR && path.resolve(process.env.LURKER_DIR);
 const dir = scratchDir();
@@ -79,6 +81,24 @@ describe.skipIf(!lurker)("Lurker's importer", () => {
       { target: 'Carol[]', state: 'open', messages: 2, unread: 0 },
       { target: 'Erin', state: 'open', messages: 1, unread: 0 },
       { target: 'Frank', state: 'open', messages: 0, unread: 0 },
+    ]);
+  }, 60_000);
+
+  it('takes one from ZNC', async () => {
+    const work = fs.mkdtempSync(path.join(dir, 'znc-'));
+    writeZncFixture(work);
+    const file = path.join(work, 'out.lurk');
+    const { source } = readZnc(work, 'alice');
+    const result = await writeArchive(file, source, { messages: true, keepEvents: true, now: NOW });
+    const got = inLurker(file);
+    expect(got.counts).toMatchObject({ networks: 3, buffers: 6, messages: result.messages });
+    expect(got.buffers).toEqual([
+      { target: '#gone', state: 'closed', messages: 1, unread: 0 },
+      { target: '#Lurker', state: 'open', messages: 14, unread: 0 },
+      { target: '#off', state: 'closed', messages: 0, unread: 0 },
+      { target: '#quiet', state: 'open', messages: 0, unread: 0 },
+      { target: 'Carol[]', state: 'open', messages: 2, unread: 0 },
+      { target: 'Erin', state: 'open', messages: 1, unread: 0 },
     ]);
   }, 60_000);
 
