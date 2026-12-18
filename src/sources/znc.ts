@@ -111,8 +111,9 @@ export interface ZncRead {
 
 interface Window {
   buffer: ImportBuffer;
-  /** Its log files, by day: `2026-12-18` to the file. */
-  days: Map<string, string>;
+  /** Its log files, by day: `2026-12-18` to the files. More than one when the
+   *  log module was loaded in two places, or two folders are one buffer. */
+  days: Map<string, string[]>;
   own: Set<string>;
 }
 
@@ -143,10 +144,10 @@ export function readZnc(dir: string, username: string, opts: { timezone?: string
     const network = readNetwork(id, name, user, block, userDir, netDir, report.warnings);
     if (!network) continue;
     networks.push(network);
+    // Each as ZNC picks it: the network's own, else the user's. Not the user's
+    // as well: on a network with another nick, theirs may be somebody else.
     const own = new Set(
-      [network.nick, one(block, 'altnick'), one(user, 'nick'), one(user, 'altnick'), username]
-        .filter(Boolean)
-        .map(fold),
+      [network.nick, one(block, 'altnick') || one(user, 'altnick')].filter(Boolean).map(fold),
     );
     const byKey = new Map<string, Window>();
     for (const chan of inside(block, 'chan')) {
@@ -183,7 +184,8 @@ export function readZnc(dir: string, username: string, opts: { timezone?: string
         const window = byKey.get(key)!;
         for (const file of fs.readdirSync(path.join(logDir, stored))) {
           const day = /^(\d{4}-\d{2}-\d{2})\.log$/.exec(file)?.[1];
-          if (day && !window.days.has(day)) window.days.set(day, path.join(logDir, stored, file));
+          if (!day) continue;
+          window.days.set(day, [...(window.days.get(day) ?? []), path.join(logDir, stored, file)]);
         }
       }
     }
@@ -201,7 +203,7 @@ export function readZnc(dir: string, username: string, opts: { timezone?: string
   };
   let files = 0;
   for (const window of windows) {
-    files += window.days.size;
+    for (const day of window.days.values()) files += day.length;
     const lastDay = [...window.days.keys()].toSorted().at(-1);
     if (!lastDay) continue;
     // A DM's real name is in the lines the other person sent: the folder's is
@@ -210,7 +212,7 @@ export function readZnc(dir: string, username: string, opts: { timezone?: string
     const last = lines.at(-1);
     if (last) window.buffer.lastAt = last.time;
     if (!isChannel(window.buffer.target)) {
-      const theirs = lines.find((line) => fold(line.nick) === fold(window.buffer.target));
+      const theirs = lines.find((line) => windowKey(line.nick) === windowKey(window.buffer.target));
       if (theirs) window.buffer.target = theirs.nick;
     }
   }
@@ -274,22 +276,30 @@ function readNetwork(
   if (servers.length > 1) {
     warnings.push(`${name}: it has ${servers.length} servers. Lurker takes the first, ${host}`);
   }
+  // A module that was unloaded leaves its settings behind: only what is loaded
+  // still does anything.
+  const loaded = (from: Block, module: string): boolean =>
+    (from.values.get('loadmodule') ?? []).some((line) => line.split(' ', 1)[0] === module);
   const registry = (module: string): Map<string, string> =>
-    netDir ? readRegistry(path.join(netDir, 'moddata', module, '.registry')) : new Map();
+    netDir && loaded(block, module)
+      ? readRegistry(path.join(netDir, 'moddata', module, '.registry'))
+      : new Map();
+  const words: Record<string, string> = {
+    nick,
+    defnick: nick,
+    altnick: own('altnick'),
+    ident: own('ident'),
+    realname: own('realname'),
+    network: name,
+  };
   const expand = (line: string): string =>
-    line
-      .replaceAll('%nick%', nick)
-      .replaceAll('%defnick%', nick)
-      .replaceAll('%altnick%', own('altnick'))
-      .replaceAll('%ident%', own('ident'))
-      .replaceAll('%realname%', own('realname'))
-      .replaceAll('%network%', name);
+    line.replace(/%([a-z]+)%/g, (all, word: string) => words[word] ?? all);
 
   const commands: string[] = [];
   const nickserv = registry('nickserv');
   if (nickserv.get('Password')) {
     const command = nickserv.get('IdentifyCmd') || 'NICKSERV IDENTIFY {password}';
-    commands.push(command.replaceAll('{password}', nickserv.get('Password')!));
+    commands.push(command.replaceAll('{password}', () => nickserv.get('Password')!));
   }
   // Already raw lines: the module turns "/msg" into PRIVMSG when one is added.
   const perform = (registry('perform').get('Perform') ?? '').split('\n').filter(Boolean);
@@ -312,10 +322,10 @@ function readNetwork(
   const sasl = registry('sasl');
   const mechanisms = (sasl.get('mechanisms') ?? '').toUpperCase().split(/\s+/).filter(Boolean);
   const pem =
-    (netDir ? readFile(path.join(netDir, 'moddata', 'cert', 'user.pem')) : null) ??
-    readFile(path.join(userDir, 'moddata', 'cert', 'user.pem'));
-  // With none named, the module tries EXTERNAL first, then PLAIN.
-  const external = mechanisms.length ? mechanisms[0] === 'EXTERNAL' : !sasl.get('password');
+    (netDir && loaded(block, 'cert')
+      ? readFile(path.join(netDir, 'moddata', 'cert', 'user.pem'))
+      : null) ??
+    (loaded(user, 'cert') ? readFile(path.join(userDir, 'moddata', 'cert', 'user.pem')) : null);
   if (pem && !tls) {
     warnings.push(`${name}: ${NO_CERT_WITHOUT_TLS}`);
   } else if (pem) {
@@ -328,7 +338,8 @@ function readNetwork(
       warnings.push(`${name}: its client certificate can't be read. Add it in Lurker`);
     }
   }
-  if (sasl.get('password') && !(external && network.clientCert)) {
+  // With no mechanisms named the module tries EXTERNAL, then PLAIN.
+  if (sasl.get('password') && (mechanisms.length === 0 || mechanisms.includes('PLAIN'))) {
     network.saslAccount = sasl.get('username') || nick;
     network.saslPassword = sasl.get('password')!;
   }
@@ -392,10 +403,25 @@ function readDay(
   zone: string,
   skip: (why: string) => void,
 ): ImportMessage[] {
+  const files = window.days.get(day) ?? [];
+  const lines = files.flatMap((file) => readFileLines(window, file, day, zone, skip));
+  // Two files for one day are two halves of it, or two spellings of one name.
+  return files.length > 1
+    ? lines.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0))
+    : lines;
+}
+
+function readFileLines(
+  window: Window,
+  file: string,
+  day: string,
+  zone: string,
+  skip: (why: string) => void,
+): ImportMessage[] {
   const out: ImportMessage[] = [];
   let bytes: Buffer;
   try {
-    bytes = fs.readFileSync(window.days.get(day)!);
+    bytes = fs.readFileSync(file);
   } catch {
     return out;
   }
@@ -422,7 +448,7 @@ function readDay(
       continue;
     }
     // In a DM, whoever isn't the other person is this user, under any nick.
-    const self = dm ? fold(body.nick) !== fold(buffer.target) : own.has(fold(body.nick));
+    const self = dm ? windowKey(body.nick) !== windowKey(buffer.target) : own.has(fold(body.nick));
     const extra =
       body.type === 'kick' && body.extra
         ? { ...body.extra, selfKicked: own.has(fold(String(body.extra.kicked))) }

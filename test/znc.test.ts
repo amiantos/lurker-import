@@ -92,7 +92,7 @@ describe('ZNC networks and buffers', () => {
         server_password: 'srv pass',
         sasl_account: 'alice',
         sasl_password: 'hunter 2',
-        connect_commands: 'NICKSERV IDENTIFY nickpw\nPRIVMSG Q :hi there\nMODE Alice +g',
+        connect_commands: 'NICKSERV IDENTIFY nick$$p$&w\nPRIVMSG Q :hi there\nMODE Alice +g',
         autoconnect: 1,
       },
       {
@@ -102,12 +102,17 @@ describe('ZNC networks and buffers', () => {
         nick: 'alice2',
         sasl_account: null,
         client_cert: null,
+        // Its nickserv module was unloaded: what it left behind does nothing.
+        connect_commands: null,
         autoconnect: 0,
       },
       {
         name: 'certnet',
         nick: 'Alice',
         tls: 1,
+        // ZNC falls back to the password when the certificate is refused.
+        sasl_account: 'alice',
+        sasl_password: 'fallback',
         client_cert: '-----BEGIN CERTIFICATE-----\nCERT\n-----END CERTIFICATE-----\n',
         client_key: '-----BEGIN PRIVATE KEY-----\nKEY\n-----END PRIVATE KEY-----\n',
       },
@@ -133,8 +138,10 @@ describe('ZNC networks and buffers', () => {
       // Their casing comes from the lines they sent: the folders are lowercase.
       { target: 'Carol[]', kind: 'dm', state: 'open' },
       { target: 'Erin', kind: 'dm', state: 'open' },
+      { target: 'Fr\\ed', kind: 'dm', state: 'open' },
+      { target: '#plain', kind: 'channel', state: 'closed' },
     ]);
-    expect(data.buffers).toHaveLength(6);
+    expect(data.buffers).toHaveLength(8);
   });
 
   it('knows each DM by its last line, for choosing which open', () => {
@@ -183,14 +190,19 @@ describe('ZNC history', () => {
     expect(messages.map((m) => [m.target, m.type, m.text])).toEqual([
       ['Erin', 'message', 'long ago'],
       ['#Lurker', 'message', 'summer chat'],
+      ['#plain', 'message', 'not her here'],
+      ['#plain', 'message', 'her here'],
       ['Carol[]', 'message', 'hey'],
       ['Carol[]', 'message', 'yo'],
+      ['Fr\\ed', 'message', 'hi'],
+      ['Fr\\ed', 'message', 'hi fred'],
       ['#Lurker', 'message', 'old chat'],
       ['#Lurker', 'kick', 'bye'],
       ['#Lurker', 'topic', "the 'new' topic"],
       ['#Lurker', 'quit', 'gone fishing'],
       ['#Lurker', 'mode', '+o-b dave *!*@x'],
       ['#Lurker', 'action', 'waves'],
+      ['#Lurker', 'message', 'from the other folder'],
       ['#gone', 'message', 'left this one'],
       ['#Lurker', 'part', null],
       ['#Lurker', 'nick', null],
@@ -240,9 +252,13 @@ describe('ZNC history', () => {
     const said = (text: string) => messages.find((m) => m.text === text);
     expect(said('late at night')).toMatchObject({ self: 1 });
     expect(said('old chat')).toMatchObject({ self: 0 });
+    expect(said('not her here')).toMatchObject({ nick: 'Alice', self: 0 });
+    expect(said('her here')).toMatchObject({ nick: 'alice2', self: 1 });
     // In a DM, under a nick the config no longer has.
     expect(said('yo')).toMatchObject({ nick: 'AliceOld', self: 1 });
     expect(said('hey')).toMatchObject({ self: 0 });
+    expect(said('hi')).toMatchObject({ nick: 'Fr\\ed', self: 0 });
+    expect(said('hi fred')).toMatchObject({ self: 1 });
   });
 
   it('says so when the log module was never loaded', () => {
@@ -270,7 +286,7 @@ describe('ZNC from the command line', () => {
       });
     expect(() => run()).toThrow('say which user with --user: alice, bob');
     const said = run('--user', 'alice', '--timezone', 'UTC');
-    expect(said).toContain('3 networks, 6 buffers');
+    expect(said).toContain('3 networks, 8 buffers');
     expect(said).toContain('read as UTC time');
     expect(said).toContain('Disconnect ZNC first');
   });

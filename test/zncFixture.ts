@@ -25,6 +25,8 @@ LoadModule = log
 		IRCConnectEnabled = true
 		TrustAllCerts = false
 		LoadModule = sasl
+		LoadModule = nickserv
+		LoadModule = perform #chan
 		Server = irc.libera.chat +6697 srv pass
 		Server = irc.eu.libera.chat +6697
 
@@ -42,11 +44,14 @@ LoadModule = log
 	<Network plain>
 		Nick = alice2
 		IRCConnectEnabled = false
+		LoadModule = cert
 		Server = irc.plain.example 7000
 	</Network>
 
 	<Network certnet>
 		TrustAllCerts = true
+		LoadModule = cert
+		LoadModule = sasl
 		Server = irc.cert.example +6697
 	</Network>
 
@@ -107,9 +112,19 @@ export function writeZncFixture(dir: string): void {
   const alice = path.join(dir, 'users', 'alice');
   const libera = path.join(alice, 'networks', 'libera', 'moddata');
   registry(path.join(libera, 'sasl', '.registry'), { username: 'alice', password: 'hunter 2' });
-  registry(path.join(libera, 'nickserv', '.registry'), { Password: 'nickpw' });
+  registry(path.join(libera, 'nickserv', '.registry'), { Password: 'nick$$p$&w' });
   registry(path.join(libera, 'perform', '.registry'), {
     Perform: 'PRIVMSG Q :hi there\nMODE %nick% +g',
+  });
+  // certnet: a certificate, and a password for when the server won't take it.
+  registry(path.join(alice, 'networks', 'certnet', 'moddata', 'sasl', '.registry'), {
+    username: 'alice',
+    password: 'fallback',
+    mechanisms: 'EXTERNAL PLAIN',
+  });
+  // plain: unloaded long ago, its settings still on disk.
+  registry(path.join(alice, 'networks', 'plain', 'moddata', 'nickserv', '.registry'), {
+    Password: 'stale',
   });
   fs.mkdirSync(path.join(alice, 'networks', 'certnet', 'moddata', 'cert'), { recursive: true });
   fs.writeFileSync(path.join(alice, 'networks', 'certnet', 'moddata', 'cert', 'user.pem'), PEM);
@@ -141,9 +156,18 @@ export function writeZncFixture(dir: string): void {
   log(logs, 'carol[]', '2026-12-09', ['[12:00:00] <Carol[]> hey', '[12:00:01] <AliceOld> yo']);
   log(logs, 'erin', '2026-01-05', ['[12:00:00] <Erin> long ago']);
   log(logs, 'status', '2026-12-10', ['[08:00:00] Connected to IRC (irc.libera.chat +6697)']);
+  // On a network with a nick of its own, the user's nick is somebody else's.
+  log(path.join(alice, 'moddata', 'log', 'plain'), '#plain', '2026-12-08', [
+    '[10:00:00] <Alice> not her here',
+    '[10:00:01] <alice2> her here',
+  ]);
   // A second place the log module may have written, for the same network.
   const netLogs = path.join(alice, 'networks', 'libera', 'moddata', 'log');
   log(netLogs, '#lurker', '2026-12-11', ['[01:00:00] <dave> newest']);
+  // The module moved from one place to the other in the middle of a day.
+  log(netLogs, '#lurker', '2026-12-10', ['[08:00:05] <dave> from the other folder']);
+  // A nick with a backslash, which the module files under a dash.
+  log(logs, 'fr-ed', '2026-12-09', ['[13:00:00] <Fr\\ed> hi', '[13:00:01] <Alice> hi fred']);
   log(path.join(dir, 'users', 'bob', 'moddata', 'log', 'bobnet'), '#bob', '2026-12-10', [
     '[08:00:00] <eve> bob only',
   ]);

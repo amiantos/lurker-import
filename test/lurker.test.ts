@@ -91,14 +91,16 @@ describe.skipIf(!lurker)("Lurker's importer", () => {
     const { source } = readZnc(work, 'alice');
     const result = await writeArchive(file, source, { messages: true, keepEvents: true, now: NOW });
     const got = inLurker(file);
-    expect(got.counts).toMatchObject({ networks: 3, buffers: 6, messages: result.messages });
+    expect(got.counts).toMatchObject({ networks: 3, buffers: 8, messages: result.messages });
     expect(got.buffers).toEqual([
       { target: '#gone', state: 'closed', messages: 1, unread: 0 },
-      { target: '#Lurker', state: 'open', messages: 14, unread: 0 },
+      { target: '#Lurker', state: 'open', messages: 15, unread: 0 },
       { target: '#off', state: 'closed', messages: 0, unread: 0 },
+      { target: '#plain', state: 'closed', messages: 2, unread: 0 },
       { target: '#quiet', state: 'open', messages: 0, unread: 0 },
       { target: 'Carol[]', state: 'open', messages: 2, unread: 0 },
       { target: 'Erin', state: 'open', messages: 1, unread: 0 },
+      { target: 'Fr\\ed', state: 'open', messages: 2, unread: 0 },
     ]);
   }, 60_000);
 
