@@ -14,7 +14,7 @@ import { NOW, daysAgo } from './sojuFixture.ts';
 
 const dir = scratchDir();
 /** Lines in the fixture that become messages. */
-const COUNT = 26;
+const COUNT = 29;
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 function home(): string {
@@ -67,7 +67,7 @@ describe('Halloy servers and buffers', () => {
         sasl_password: 'hunter2',
         connect_commands:
           'PRIVMSG NickServ :IDENTIFY Alice nickpw\nMODE Alice +i\nPRIVMSG Q :hi there\nWAIT 3\n' +
-          'MODE Alice +g\nMODE Alice +R\nHS on',
+          'MODE Alice +g\nMODE Alice +R\nWAIT 600\nWAIT 600\nWAIT 100\nHS on',
         autoconnect: 1,
       },
       {
@@ -95,7 +95,7 @@ describe('Halloy servers and buffers', () => {
     expect(said).toContain('plain: its server password comes from a command');
     expect(said).toContain('plain: its client certificate was left out');
     expect(said).toContain(
-      'libera: connect commands left out, add them again in Lurker: /me, /sysinfo',
+      'libera: connect commands left out, add them again in Lurker: /auth, /me, /sysinfo',
     );
     expect(said).not.toContain('nickpw');
     // The proxy is set once for every server.
@@ -175,11 +175,13 @@ describe('Halloy history', () => {
       ['chghost', null],
       ['message', '\u000304red\u0003 text'],
       ['message', 'typed here'],
+      ['message', 'somebody else with her other nick'],
+      ['topic', ''],
       ['message', 'newest'],
       ['notice', 'a notice'],
     ]);
-    // The join, and the nick and host changes in #gone.
-    expect(result.oldEventsDropped).toBe(3);
+    // The join, and the quit and the nick and host changes in #gone.
+    expect(result.oldEventsDropped).toBe(4);
     expect(messageCount).toBe(result.messages + result.oldEventsDropped);
     expect(messageCount).toBe(COUNT);
     expect(Object.fromEntries(report.skipped)).toEqual({
@@ -210,6 +212,7 @@ describe('Halloy history', () => {
     expect(one('action')).toMatchObject({ nick: 'Alice_', self: 1 });
     expect(said('shrugs')).toMatchObject({ nick: 'dave', userhost: 'dave!d@h', self: 0 });
     expect(said('typed here')).toMatchObject({ nick: 'Alice', self: 1 });
+    expect(said('somebody else with her other nick')).toMatchObject({ nick: 'Alice_', self: 0 });
     expect(said('yo')).toMatchObject({ target: 'Carol[]', self: 1 });
     expect(said('\u000304red\u0003 text')).toMatchObject({ msgid: 'm2', reply_msgid: 'm1' });
   });
@@ -220,6 +223,7 @@ describe('Halloy history', () => {
     expect(gone.map((m) => [m.type, m.nick, m.text, m.extra])).toEqual([
       ['message', 'dave', 'from an op', null],
       ['message', 'erin', 'from a voice', null],
+      ['quit', 'erin', 'old style', null],
       ['nick', 'dave', null, { newNick: 'dave9' }],
       ['kick', 'op', 'out', { kicked: 'Alice', selfKicked: true }],
       ['chghost', 'dave', null, { newIdent: 'd', newHost: 'new/host' }],

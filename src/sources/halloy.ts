@@ -84,12 +84,22 @@ export function readHalloy(given: string, opts: { dataDir?: string } = {}): Hall
   // By the name Halloy knows the server by, which is what history is filed under.
   const byName = new Map<string, { network: ImportNetwork; own: Set<string> }>();
 
+  const aliases = new Set(
+    Object.keys(obj(obj(obj(config.buffer).commands).aliases)).map((alias) => alias.toLowerCase()),
+  );
   for (const [name, value] of Object.entries(obj(config.servers))) {
     const row = obj(value);
     const id = networks.length + 1;
     // A server with no proxy of its own uses the one set for all of them.
     const proxied = Boolean(row.proxy ?? config.proxy);
-    const network = readServer(configDir, id, name, { ...row, proxy: proxied }, report.warnings);
+    const network = readServer(
+      configDir,
+      id,
+      name,
+      { ...row, proxy: proxied },
+      report.warnings,
+      aliases,
+    );
     if (!network) continue;
     networks.push(network);
     byName.set(name, {
@@ -138,6 +148,7 @@ function readServer(
   name: string,
   row: Json,
   warnings: string[],
+  aliases: ReadonlySet<string>,
 ): ImportNetwork | null {
   const host = str(row.server);
   const nick = str(row.nickname) || str(row.nick);
@@ -179,7 +190,7 @@ function readServer(
     commands.push(`PRIVMSG NickServ :IDENTIFY ${words}`);
   }
   if (str(row.umodes)) commands.push(`MODE ${nick} ${str(row.umodes)}`);
-  commands.push(...connectCommands(name, nick, strings(row.on_connect), warnings));
+  commands.push(...connectCommands(name, nick, strings(row.on_connect), warnings, aliases));
 
   const network: ImportNetwork = {
     id,
@@ -258,6 +269,10 @@ const OWN_COMMANDS = new Set(
   ).split(' '),
 );
 
+const MAX_WAIT = 600;
+const waits = (seconds: number): string[] =>
+  seconds > MAX_WAIT ? [`WAIT ${MAX_WAIT}`, ...waits(seconds - MAX_WAIT)] : [`WAIT ${seconds}`];
+
 function ownCommand(name: string, rest: string, nick: string): string | null {
   const say = (command: string): string | null => {
     const [, target, text] = /^(\S+) +(.+)$/s.exec(rest) ?? [];
@@ -289,7 +304,9 @@ function ownCommand(name: string, rest: string, nick: string): string | null {
       return rest ? `MONITOR ${rest}` : null;
     case 'delay':
       // Lurker's own word for the same thing, also in seconds.
-      return /^[1-9]\d*$/.test(rest) ? `WAIT ${rest}` : null;
+      // Lurker's longest wait is ten minutes, so a longer one is several.
+      if (!/^[1-9]\d{0,6}$/.test(rest)) return null;
+      return waits(Number(rest)).join('\n');
     default:
       return null;
   }
@@ -300,6 +317,7 @@ export function connectCommands(
   nick: string,
   lines: string[],
   warnings: string[],
+  aliases: ReadonlySet<string> = new Set(),
 ): string[] {
   const out: string[] = [];
   const left = new Set<string>();
@@ -309,11 +327,13 @@ export function connectCommands(
     const [, word = '', after = ''] = /^\/(\S+) *(.*)$/s.exec(typed) ?? [];
     const name = word.toLowerCase();
     const rest = after.trim();
-    const raw = !name
-      ? null
-      : OWN_COMMANDS.has(name)
-        ? ownCommand(name, rest, nick)
-        : `${word.toUpperCase()}${rest ? ` ${rest}` : ''}`;
+    // An alias stands for whatever the user made it: not for this to guess.
+    const raw =
+      !name || aliases.has(name)
+        ? null
+        : OWN_COMMANDS.has(name)
+          ? ownCommand(name, rest, nick)
+          : `${word.toUpperCase()}${rest ? ` ${rest}` : ''}`;
     if (raw) out.push(raw);
     // Only its name: the rest may be a password.
     else left.add(name ? `/${name}` : 'a line that is not a command');
@@ -503,7 +523,8 @@ export function messageFromRow(
   if ('User' in source || 'Action' in source) {
     const user = userOf(source.User ?? source.Action);
     if (!user) return { skipped: 'no sender' };
-    const self = row.direction === 'Sent' || row.is_echo === true || isSelf(user.nick);
+    // Halloy says which lines were this user's. Their nick then is anyone's now.
+    const self = row.direction === 'Sent' || row.is_echo === true;
     // What was sent, where Halloy kept it: the drawn text has lost its colours.
     const command = obj(row.command);
     const args = command.Msg ?? command.Notice;
@@ -520,9 +541,10 @@ export function messageFromRow(
   }
 
   if ('Internal' in source) return { skipped: '' }; // "connection to server lost"
+  // Long ago the kind was all there was, and who it was is only in the sentence.
   const details = obj(source.Server);
-  const event = str(details.kind);
-  const nick = nickOf(details.nick);
+  const event = str(source.Server) || str(details.kind);
+  const nick = nickOf(details.nick) || (/^(?:[→←] )?(\S+) /.exec(text)?.[1] ?? '');
   if (!event || !nick) return { skipped: event || 'server notes' };
   const base = { nick, self: isSelf(nick), userhost: null as string | null };
   const change = obj(details.change);
@@ -563,7 +585,9 @@ export function messageFromRow(
       return { ...base, type: 'kick', text: /\((.*)\)$/s.exec(text)?.[1] ?? null, extra };
     }
     case 'changetopic': {
-      const topic = /changed the topic to (.*)$/s.exec(text)?.[1];
+      const topic = text.endsWith(' cleared the topic')
+        ? ''
+        : /changed the topic to (.*)$/s.exec(text)?.[1];
       return topic === undefined
         ? { skipped: 'unreadable' }
         : { ...base, type: 'topic', text: topic };

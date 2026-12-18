@@ -10,6 +10,9 @@ import { daysAgo } from './sojuFixture.ts';
 const CONFIG = `
 theme = "ferra"
 
+[buffer.commands.aliases]
+auth = "msg NickServ identify secret"
+
 [proxy.socks5]
 host = "127.0.0.1"
 port = 9050
@@ -24,7 +27,7 @@ password = "srvpass"
 nick_password = "nickpw"
 nick_identify_syntax = "nick-password"
 umodes = "+i"
-on_connect = ["/msg Q hi there", "/delay 3", "/raw MODE Alice +g", "/mode +R", "/hs on", "/me waves", "/sysinfo"]
+on_connect = ["/msg Q hi there", "/delay 3", "/raw MODE Alice +g", "/mode +R", "/auth", "/delay 1300", "/hs on", "/me waves", "/sysinfo"]
 
 [servers.libera.channel_keys]
 "#Lurker" = "sekrit"
@@ -175,6 +178,8 @@ export function writeHalloyFixture(dir: string, dataDir = dir): void {
         id: 'm2',
       },
       { days: 2.5, source: { User: ' Alice' }, text: 'typed here', direction: 'Sent' },
+      { days: 1.5, source: { User: ' Alice_!x@y' }, text: 'somebody else with her other nick' },
+      { days: 1.4, source: event('changetopic', 'dave'), text: 'dave cleared the topic' },
       { days: 1, source: { User: dave }, text: 'newest', id: 'm3' },
       {
         days: 0.5,
@@ -191,6 +196,7 @@ export function writeHalloyFixture(dir: string, dataDir = dir): void {
   write('libera', '#gone', [
     { days: 60, source: { User: '@dave!d@h' }, text: 'from an op' },
     { days: 59, source: { User: '+erin' }, text: 'from a voice' },
+    { days: 58.5, source: { Server: 'quit' }, text: '← erin (e@h) has quit (old style)' },
     {
       days: 58,
       source: { Server: { kind: 'changenick', nick: 'dave' } },
