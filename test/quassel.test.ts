@@ -112,8 +112,7 @@ describe('Quassel database', () => {
     );
     expect(JSON.stringify(data)).not.toContain('hunter2');
     expect(said).toContain('certnet: it connected through a proxy');
-    expect(said).toContain("certnet: Quassel did not check this server's certificate");
-    expect(said).not.toContain('libera: Quassel did not check');
+    expect(said).not.toContain('did not check');
     expect(said).toContain('plain: its client certificate was left out');
     expect(said).not.toContain('bob');
   });

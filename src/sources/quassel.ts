@@ -250,12 +250,8 @@ function readNetwork(
   if (server.useproxy) {
     warnings.push(`${name}: it connected through a proxy. Set that up in Lurker`);
   }
-  if (tls && 'sslverify' in server && !server.sslverify) {
-    warnings.push(
-      `${name}: Quassel did not check this server's certificate. If the certificate is ` +
-        'self-signed, Lurker will refuse it until you allow that in the network settings',
-    );
-  }
+  // sslverify says nothing worth passing on: every network picked from
+  // Quassel's own list has it off (presetnetworks.cpp), valid certificate or not.
 
   // As CoreNetwork::sendPerform has it: identify, then the perform list, typed
   // as into the status window.
