@@ -10,10 +10,12 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { EVENT_TYPES, writeArchive } from '../src/archive.ts';
 import { readHalloy } from '../src/sources/halloy.ts';
+import { openQuassel, readQuassel } from '../src/sources/quassel.ts';
 import { readZnc } from '../src/sources/znc.ts';
 import { convertFixture, convertLounge, scratchDir } from './convert.ts';
 import { writeHalloyFixture } from './halloyFixture.ts';
 import { NOW } from './sojuFixture.ts';
+import { writeQuasselFixture } from './quasselFixture.ts';
 import { writeZncFixture } from './zncFixture.ts';
 
 const lurker = process.env.LURKER_DIR && path.resolve(process.env.LURKER_DIR);
@@ -101,6 +103,26 @@ describe.skipIf(!lurker)("Lurker's importer", () => {
       { target: 'Carol[]', state: 'open', messages: 2, unread: 0 },
       { target: 'Erin', state: 'open', messages: 1, unread: 0 },
       { target: 'Fr\\ed', state: 'open', messages: 2, unread: 0 },
+    ]);
+  }, 60_000);
+
+  it('takes one from Quassel', async () => {
+    const file = path.join(fs.mkdtempSync(path.join(dir, 'quassel-')), 'q.sqlite');
+    writeQuasselFixture(file);
+    const db = openQuassel(file);
+    const { source } = readQuassel(db, 'alice');
+    const out = `${file}.lurk`;
+    const result = await writeArchive(out, source, { messages: true, keepEvents: true, now: NOW });
+    db.close();
+    const got = inLurker(out);
+    expect(got.counts).toMatchObject({ networks: 3, buffers: 5, messages: result.messages });
+    expect(got.buffers).toEqual([
+      { target: '#gone', state: 'closed', messages: 1, unread: 0 },
+      // Read up to "hi dave", its third line of sixteen.
+      { target: '#Lurker', state: 'open', messages: 16, unread: 13 },
+      { target: '#plain', state: 'open', messages: 1, unread: 0 },
+      { target: 'Carol', state: 'open', messages: 2, unread: 0 },
+      { target: 'Erin', state: 'open', messages: 1, unread: 0 },
     ]);
   }, 60_000);
 
