@@ -2,7 +2,7 @@
 
 Converts your history and settings from other IRC clients into a file you can import into [Lurker](https://github.com/amiantos/lurker).
 
-Supports soju (SQLite) and The Lounge. Halloy is next.
+Supports soju (SQLite), The Lounge and Halloy.
 
 ## Usage
 
@@ -14,9 +14,12 @@ cd lurker-import
 npm install
 npm start -- soju /path/to/main.db
 npm start -- thelounge /path/to/thelounge
+npm start -- halloy /path/to/halloy
 ```
 
 For The Lounge, give it the folder with `config.js` in it: `~/.thelounge`, or the folder mounted at `/var/opt/thelounge` in Docker. History comes from its SQLite storage, not the text logs.
+
+For Halloy, give it the folder with `config.toml` in it. Only history for servers still in `config.toml` comes across, and not for networks reached through a bouncer: import from the bouncer instead.
 
 Stop the other client before you run it, or use a copy of its files.
 
