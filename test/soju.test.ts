@@ -43,7 +43,7 @@ describe('soju networks and buffers', () => {
       { name: 'irc.example.org', port: 7000, tls: 0, autoconnect: 0, client_cert: null },
     ]);
     expect(report.warnings.join('\n')).toContain(
-      'irc.example.org: its client certificate was left',
+      'irc.example.org:7000: its client certificate was left',
     );
     expect(report.warnings.join('\n')).toContain('sock');
   });
