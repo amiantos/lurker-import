@@ -39,8 +39,12 @@ describe('soju networks and buffers', () => {
         connect_commands: 'PRIVMSG Q :hi\nMODE Alice +g',
         autoconnect: 1,
       },
-      { name: 'irc.example.org', port: 7000, tls: 0, autoconnect: 0 },
+      // Lurker won't connect with a client certificate and no TLS.
+      { name: 'irc.example.org', port: 7000, tls: 0, autoconnect: 0, client_cert: null },
     ]);
+    expect(report.warnings.join('\n')).toContain(
+      'irc.example.org: its client certificate was left',
+    );
     expect(report.warnings.join('\n')).toContain('sock');
   });
 

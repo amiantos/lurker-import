@@ -14,7 +14,8 @@ export const RECENT_DAYS = 30;
 /** Open DMs with nothing said lately. A pinned one stays open whatever. */
 export function staleDms(buffers: ImportBuffer[], now: Date): ImportBuffer[] {
   const since = new Date(now.getTime() - RECENT_DAYS * 86_400_000).toISOString();
-  return unpinnedDms(buffers).filter((buffer) => (buffer.lastAt ?? '') < since);
+  // One with no last line known is left as the source had it.
+  return unpinnedDms(buffers).filter((b) => b.lastAt !== undefined && b.lastAt < since);
 }
 
 export function chooseOpenDms(buffers: ImportBuffer[], choice: DmChoice, now: Date): void {

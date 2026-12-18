@@ -22,6 +22,10 @@ import {
 
 type Json = Record<string, unknown>;
 
+/** Lurker presents a client certificate over TLS only, and won't connect otherwise. */
+export const NO_CERT_WITHOUT_TLS =
+  'its client certificate was left out, because the connection is not encrypted';
+
 export interface LoungeRead {
   source: ImportSource;
   report: SourceReport;
@@ -119,7 +123,10 @@ export function readLounge(dir: string, username: string): LoungeRead {
       }
       const body = messageFromRow(str(row.type), str(row.msg), buffer.target);
       if ('skipped' in body) skip(body.skipped);
-      else yield { ...body, msgid: str(row.msgid) || null, buffer, time: time.toISOString() };
+      else {
+        const msgid = str(row.msgid) || body.msgid;
+        yield { ...body, msgid, buffer, time: time.toISOString() };
+      }
     }
   }
 
@@ -231,6 +238,7 @@ function readNetwork(dir: string, id: number, row: Json, warnings: string[]): Im
     serverPassword: str(row.password) || null,
     connectCommands: connectCommands(
       label,
+      nick,
       Array.isArray(row.commands) ? row.commands : [],
       warnings,
     ),
@@ -240,6 +248,11 @@ function readNetwork(dir: string, id: number, row: Json, warnings: string[]): Im
   if (sasl === 'plain') {
     network.saslAccount = str(row.saslAccount) || null;
     network.saslPassword = str(row.saslPassword) || null;
+  } else if (sasl === 'external' && !tls) {
+    warnings.push(`${label}: ${NO_CERT_WITHOUT_TLS}`);
+  } else if (sasl === 'external' && !/^[0-9a-f-]+$/i.test(str(row.uuid))) {
+    // The id names the files; one that isn't an id could name any file.
+    warnings.push(`${label}: its client certificate could not be found`);
   } else if (sasl === 'external') {
     const file = (ext: string): string => path.join(dir, 'certificates', `${str(row.uuid)}.${ext}`);
     try {
@@ -262,20 +275,44 @@ function readNetwork(dir: string, id: number, row: Json, warnings: string[]): Im
   return network;
 }
 
-// The Lounge runs these as if typed into the network's own window. Lurker sends
-// raw lines.
-const TYPED: Record<string, (rest: string) => string | null> = {
-  quote: (rest) => rest || null,
-  raw: (rest) => rest || null,
-  msg: (rest) => say('PRIVMSG', rest),
-  notice: (rest) => say('NOTICE', rest),
-  ns: (rest) => (rest ? `PRIVMSG NickServ :${rest}` : null),
-  cs: (rest) => (rest ? `PRIVMSG ChanServ :${rest}` : null),
-  join: (rest) => (rest ? `JOIN ${rest}` : null),
-  oper: (rest) => (rest ? `OPER ${rest}` : null),
-  nick: (rest) => (rest ? `NICK ${rest}` : null),
-  away: (rest) => (rest ? `AWAY :${rest}` : null),
-};
+// The Lounge runs these as if typed into the network's own window, and sends
+// any command it doesn't know to the server as it stands (Client.inputLine).
+// These are the ones it handles itself, server/plugins/inputs/*.ts.
+const OWN_COMMANDS = new Set(
+  (
+    'slap me away back ban unban banlist kickban connect server ctcp disconnect ignore unignore ' +
+    'ignorelist invite invitelist kick kill list mode umode op deop hop dehop voice devoice query ' +
+    'msg say mute unmute nick notice close leave part quit raw send quote cycle rejoin topic ' +
+    'cleartopic whois'
+  ).split(' '),
+);
+
+/** The ones that still mean something with no channel open, as raw lines. */
+function ownCommand(name: string, rest: string, nick: string): string | null {
+  switch (name) {
+    case 'raw':
+    case 'send':
+    case 'quote':
+      return rest || null;
+    case 'msg':
+      return say('PRIVMSG', rest);
+    case 'notice':
+      return say('NOTICE', rest);
+    case 'nick':
+      return rest && !rest.includes(' ') ? `NICK ${rest}` : null;
+    case 'away':
+      return `AWAY :${rest || ' '}`;
+    case 'back':
+      return 'AWAY';
+    case 'umode':
+      return rest ? `MODE ${nick} ${rest}` : null;
+    case 'mode':
+      // With only modes given, they are the user's own.
+      return rest ? `MODE ${/^[+-]/.test(rest) ? `${nick} ` : ''}${rest}` : null;
+    default:
+      return null;
+  }
+}
 
 function say(command: string, rest: string): string | null {
   const [, target, text] = /^(\S+) +(.+)$/s.exec(rest) ?? [];
@@ -284,6 +321,7 @@ function say(command: string, rest: string): string | null {
 
 export function connectCommands(
   label: string,
+  nick: string,
   lines: unknown[],
   warnings: string[],
 ): string | null {
@@ -292,11 +330,17 @@ export function connectCommands(
   for (const line of lines) {
     const typed = str(line).trim();
     if (!typed) continue;
-    const [, name = '', rest = ''] = /^\/(\S+) *(.*)$/s.exec(typed) ?? [];
-    const raw = TYPED[name.toLowerCase()]?.(rest.trim());
+    const [, word = '', after = ''] = /^\/(?!\/)(\S+) *(.*)$/s.exec(typed) ?? [];
+    const name = word.toLowerCase();
+    const rest = after.trim();
+    const raw = !name
+      ? null
+      : OWN_COMMANDS.has(name)
+        ? ownCommand(name, rest, nick)
+        : `${word.toUpperCase()}${rest ? ` ${rest}` : ''}`;
     if (raw) out.push(raw);
     // Only its name: the rest may be a password.
-    else left.add(name ? `/${name.toLowerCase()}` : 'a line that is not a command');
+    else left.add(name ? `/${name}` : 'a line that is not a command');
   }
   if (left.size) {
     warnings.push(
@@ -322,7 +366,13 @@ export function messageFromRow(
   if (!nick) return { skipped: 'no sender' };
   const text = str(msg.text);
   const hostmask = str(msg.hostmask);
-  const base = { nick, self: Boolean(msg.self), userhost: hostmask ? `${nick}!${hostmask}` : null };
+  const base = {
+    nick,
+    self: Boolean(msg.self),
+    userhost: hostmask ? `${nick}!${hostmask}` : null,
+    // In its own column in some versions, in here in others.
+    msgid: str(msg.msgid) || null,
+  };
 
   switch (type) {
     case 'message':

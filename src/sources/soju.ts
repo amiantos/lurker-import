@@ -14,6 +14,7 @@ import {
   SourceError,
   type SourceReport,
 } from '../model.ts';
+import { NO_CERT_WITHOUT_TLS } from './thelounge.ts';
 
 type Row = Record<string, unknown>;
 
@@ -205,7 +206,9 @@ function readNetwork(user: Row, row: Row, warnings: string[]): ImportNetwork | n
     network.saslPassword = str(row.sasl_plain_password) || null;
   } else if (mechanism === 'EXTERNAL') {
     const { sasl_external_cert: cert, sasl_external_key: key } = row;
-    if (cert instanceof Uint8Array && key instanceof Uint8Array) {
+    if (!server.tls) {
+      warnings.push(`${label}: ${NO_CERT_WITHOUT_TLS}`);
+    } else if (cert instanceof Uint8Array && key instanceof Uint8Array) {
       network.clientCert = pem(cert, 'CERTIFICATE');
       network.clientKey = pem(key, 'PRIVATE KEY');
     } else {

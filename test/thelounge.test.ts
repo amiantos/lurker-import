@@ -5,9 +5,11 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { chooseOpenDms } from '../src/dms.ts';
 import { connectCommands, listLoungeUsers, readLounge } from '../src/sources/thelounge.ts';
 import { convertLounge, scratchDir, unzip } from './convert.ts';
 import { writeLoungeFixture } from './loungeFixture.ts';
+import { NOW } from './sojuFixture.ts';
 
 const dir = scratchDir();
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -39,14 +41,14 @@ describe('The Lounge networks and buffers', () => {
         server_password: 'srvpass',
         sasl_account: 'alice',
         sasl_password: 'hunter2',
-        connect_commands: 'PRIVMSG Q :hi there\nMODE Alice +g\nPRIVMSG NickServ :identify hunter2',
+        connect_commands: 'PRIVMSG Q :hi there\nMODE Alice +g\nNS identify hunter2',
         client_cert: null,
         autoconnect: 1,
       },
       {
         name: 'certnet',
-        port: 6667,
-        tls: 0,
+        port: 6697,
+        tls: 1,
         nick: 'alice2',
         username: 'alice2',
         sasl_account: null,
@@ -65,11 +67,13 @@ describe('The Lounge networks and buffers', () => {
       { target: '#Lurker', kind: 'channel', state: 'open', autojoin: 1, key: 'sekrit' },
       { target: '#quiet', kind: 'channel', state: 'open', autojoin: 1, key: null },
       { target: 'Carol[]', kind: 'dm', state: 'open', autojoin: 0 },
+      // Nothing was ever said in it: open, as The Lounge had it.
+      { target: 'Frank', kind: 'dm', state: 'open' },
       { target: '#gone', kind: 'channel', state: 'closed', autojoin: 0 },
       // Its casing comes from the line Erin sent.
       { target: 'Erin', kind: 'dm', state: 'closed' },
     ]);
-    expect(data.buffers).toHaveLength(5);
+    expect(data.buffers).toHaveLength(6);
   });
 
   it('names what it could not carry over, without the password in a command', async () => {
@@ -83,6 +87,34 @@ describe('The Lounge networks and buffers', () => {
     expect(said).toContain('1 lines belong to networks that were removed');
     expect(said).not.toContain('hunter2');
     expect(said).not.toContain('bob');
+  });
+
+  it('leaves a client certificate out where Lurker would refuse to connect with it', () => {
+    const home = path.join(fs.mkdtempSync(path.join(dir, 'tls-')), 'home');
+    fs.mkdirSync(home);
+    writeLoungeFixture(home);
+    const file = path.join(home, 'users', 'alice.json');
+    const user = JSON.parse(fs.readFileSync(file, 'utf8'));
+    user.networks[1].tls = false;
+    user.networks.push({
+      ...user.networks[1],
+      tls: true,
+      name: 'elsewhere',
+      uuid: '../users/alice',
+    });
+    fs.writeFileSync(path.join(home, 'users', 'alice.crt'), 'not a certificate');
+    fs.writeFileSync(path.join(home, 'users', 'alice.pem'), 'not a key');
+    fs.writeFileSync(file, JSON.stringify(user));
+    const { source, report, close } = readLounge(home, 'alice');
+    close();
+    expect(source.networks.map((n) => [n.name, n.clientCert, n.clientKey])).toEqual([
+      ['Libera.Chat', undefined, undefined],
+      ['certnet', undefined, undefined],
+      ['elsewhere', undefined, undefined],
+    ]);
+    const said = report.warnings.join('\n');
+    expect(said).toContain('certnet: its client certificate was left out');
+    expect(said).toContain('elsewhere: its client certificate could not be found');
   });
 
   it('says so when a client certificate is gone', async () => {
@@ -103,19 +135,35 @@ describe('The Lounge connect commands', () => {
     const lines = [
       '/MSG nickserv identify a b',
       '/raw PING x',
-      '/join #a key',
+      '/send PING y',
+      '/umode +x',
+      '/mode +i',
+      '/mode #a +m',
+      '/away gone',
       '',
       '/msg onlytarget',
+      '/part #a',
     ];
-    expect(connectCommands('net', lines, warnings)).toBe(
-      'PRIVMSG nickserv :identify a b\nPING x\nJOIN #a key',
+    expect(connectCommands('net', 'me', lines, warnings)).toBe(
+      'PRIVMSG nickserv :identify a b\nPING x\nPING y\nMODE me +x\nMODE me +i\nMODE #a +m\nAWAY :gone',
     );
-    expect(warnings).toEqual(['net: connect commands left out, add them again in Lurker: /msg']);
+    expect(warnings).toEqual([
+      'net: connect commands left out, add them again in Lurker: /msg, /part',
+    ]);
+  });
+
+  it('sends on what The Lounge sent on: a command it does not know', () => {
+    const warnings: string[] = [];
+    const lines = ['/nickserv identify pw', '/join #a key', '/cap req :x', '/hs on'];
+    expect(connectCommands('net', 'me', lines, warnings)).toBe(
+      'NICKSERV identify pw\nJOIN #a key\nCAP req :x\nHS on',
+    );
+    expect(warnings).toEqual([]);
   });
 
   it('leaves out a line that is not a command', () => {
     const warnings: string[] = [];
-    expect(connectCommands('net', ['hello secret', 7], warnings)).toBeNull();
+    expect(connectCommands('net', 'me', ['hello secret', '//escaped', 7], warnings)).toBeNull();
     expect(warnings.join()).toContain('a line that is not a command');
     expect(warnings.join()).not.toContain('secret');
   });
@@ -170,8 +218,11 @@ describe('The Lounge history', () => {
   });
 
   it('reads message ids from a database that has them', async () => {
+    // Some versions keep it in the line itself, others in a column of its own.
     const without = await contents();
-    expect(without.messages.every((m) => m.msgid === null)).toBe(true);
+    expect(without.messages.filter((m) => m.msgid).map((m) => [m.text, m.msgid])).toEqual([
+      ['old chat', 'j1'],
+    ]);
     const { messages } = await contents({ msgid: true });
     expect(messages.filter((m) => m.msgid).map((m) => [m.text, m.msgid])).toEqual([
       ['old chat', 'm1'],
@@ -189,7 +240,10 @@ describe('The Lounge history', () => {
     close();
     expect(messageCount).toBe(0);
     expect([...source.messages()]).toEqual([]);
-    expect(source.buffers).toHaveLength(3);
+    expect(source.buffers).toHaveLength(4);
+    // With no history to go by, the DMs stay as The Lounge had them.
+    chooseOpenDms(source.buffers, 'recent', NOW);
+    expect(source.buffers.every((buffer) => buffer.open)).toBe(true);
     expect(report.warnings.join('\n')).toContain('only as text logs');
   });
 });
@@ -220,7 +274,7 @@ describe('The Lounge folder', () => {
       });
     expect(() => run('-o', out)).toThrow('say which user with --user: alice, bob');
     const said = run('--user', 'alice', '-o', out);
-    expect(said).toContain('2 networks, 5 buffers');
+    expect(said).toContain('2 networks, 6 buffers');
     expect(said).toContain('Disconnect The Lounge first');
     const data = JSON.parse((await unzip(out)).get('data.json')!);
     expect(data.users).toEqual([{ username: 'alice' }]);

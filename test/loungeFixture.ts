@@ -43,6 +43,7 @@ export function writeLoungeFixture(dir: string, opts: { msgid?: boolean } = {}):
           { name: '#Lurker', muted: false, key: 'sekrit' },
           { name: '#quiet', muted: true, key: '' },
           { name: 'Carol[]', muted: false, type: 'query' },
+          { name: 'Frank', muted: false, type: 'query' },
         ],
       },
       {
@@ -51,7 +52,7 @@ export function writeLoungeFixture(dir: string, opts: { msgid?: boolean } = {}):
         name: 'certnet',
         host: 'irc.cert.example',
         port: 0,
-        tls: false,
+        tls: true,
         userDisconnected: true,
         username: '',
         realname: '',
@@ -92,7 +93,7 @@ export function writeLoungeFixture(dir: string, opts: { msgid?: boolean } = {}):
   // Not in time order: ids must come out in time order anyway.
   add(LIBERA, '#lurker', 1, 'message', { from: dave, text: 'newest' }, 'm3');
   add(LIBERA, '#lurker', 400, 'join', { from: dave, hostmask: 'd@h', account: 'dave_acct' });
-  add(LIBERA, '#lurker', 399, 'message', { from: dave, text: 'old chat' }, 'm1');
+  add(LIBERA, '#lurker', 399, 'message', { from: dave, text: 'old chat', msgid: 'j1' }, 'm1');
   add(LIBERA, '#lurker', 398, 'kick', {
     from: { mode: '@', nick: 'op' },
     target: dave,
