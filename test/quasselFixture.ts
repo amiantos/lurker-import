@@ -81,7 +81,8 @@ export function writeQuasselFixture(file: string, opts: { seconds?: boolean } = 
       '/quote CAP REQ :x',
       'not a command',
       '/setkey #secret hunter2',
-      '/wait 700; /j #late, #later key',
+      '/wait 700; /j #late, later key',
+      '/wait 99999999999999999999; /join #never',
       '/ns identify pw',
       '/ctcp bot version',
       '/umode +x',
@@ -153,6 +154,8 @@ export function writeQuasselFixture(file: string, opts: { seconds?: boolean } = 
   line(2, T.kick, 'Alice!alice@host', 'dave', 1);
   line(2, T.nick, dave, 'dave2');
   line(2, T.nick, 'Ally', 'Ally', 1);
+  line(2, T.nick, 'zed!z@h', 'ZED');
+  line(2, T.plain, dave, 'from the year 287396', 0, 9e15);
   line(2, T.part, 'dave2!d@h', '');
   line(2, T.quit, 'zed!z@h', 'gone fishing');
   line(2, T.netsplitQuit, '', 'ann!a@h#:#ben!b@h#:#a.example b.example');

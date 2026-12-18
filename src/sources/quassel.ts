@@ -59,7 +59,6 @@ export function openQuassel(file: string): DatabaseSync {
     db = new DatabaseSync(file, { readOnly: true });
     db.prepare('SELECT username FROM quasseluser LIMIT 1').get();
     db.prepare('SELECT 1 FROM backlog LIMIT 1').get();
-    return db;
   } catch (err) {
     db?.close();
     throw new SourceError(
@@ -67,6 +66,17 @@ export function openQuassel(file: string): DatabaseSync {
         "Give it the core's quassel-storage.sqlite",
     );
   }
+  try {
+    db.prepare('SELECT 1 FROM identity_nick LIMIT 1').get();
+    db.prepare('SELECT 1 FROM ircserver LIMIT 1').get();
+  } catch {
+    db.close();
+    throw new SourceError(
+      `${file} is from a Quassel too old to read. Start a current core on it once, which ` +
+        'brings the database up to date',
+    );
+  }
+  return db;
 }
 
 export function listQuasselUsers(db: DatabaseSync): string[] {
@@ -99,13 +109,18 @@ export function readQuassel(
   );
   const iso = (time: unknown): string | null => {
     const ms = num(time) * (version >= MILLISECONDS_SINCE ? 1 : 1000);
-    return ms > 0 && Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+    // Past this a Date is not a date.
+    return ms > 0 && ms <= 8.64e15 ? new Date(ms).toISOString() : null;
   };
 
   const report: SourceReport = { warnings: [], skipped: new Map() };
   const networks: ImportNetwork[] = [];
   const buffers = new Map<number, { buffer: ImportBuffer; own: Set<string> }>();
   const timeOf = db.prepare('SELECT time FROM backlog WHERE messageid = ?');
+  // Not the buffer's own lastmsgid, which older cores don't keep.
+  const lastOf = db.prepare(
+    'SELECT time FROM backlog WHERE bufferid = ? ORDER BY messageid DESC LIMIT 1',
+  );
 
   for (const row of db
     .prepare('SELECT * FROM network WHERE userid = ? ORDER BY networkid')
@@ -130,7 +145,7 @@ export function readQuassel(
         buffer.autojoin = joined && Boolean(row.rejoinchannels);
         buffer.key = str(b.key) || null;
       }
-      const last = iso(timeOf.get(num(b.lastmsgid))?.time);
+      const last = iso(lastOf.get(num(b.bufferid))?.time);
       if (last) buffer.lastAt = last;
       // Never opened is not "read up to nothing": that would be years of unreads.
       const seen = num(b.lastseenmsgid) > 0 ? iso(timeOf.get(num(b.lastseenmsgid))?.time) : null;
@@ -166,12 +181,18 @@ export function readQuassel(
         skip('no time');
         continue;
       }
-      const bodies = messagesFromRow(num(row.type), str(row.sender), str(row.message), held.buffer);
+      const self = Boolean(num(row.flags) & SELF);
+      const bodies = messagesFromRow(
+        num(row.type),
+        str(row.sender),
+        str(row.message),
+        held.buffer,
+        self,
+      );
       if ('skipped' in bodies) {
         if (bodies.skipped) skip(bodies.skipped);
         continue;
       }
-      const self = Boolean(num(row.flags) & SELF);
       for (const body of bodies) {
         const extra =
           body.type === 'kick' && body.extra
@@ -332,8 +353,15 @@ function rawLines(typed: string, nick: string): string[] | null {
       const body = [tag?.toUpperCase(), text].filter(Boolean).join(' ');
       return target && tag ? [`PRIVMSG ${target} :\u0001${body}\u0001`] : null;
     }
-    case 'join':
-      return rest ? [`JOIN ${rest.replace(/, +/g, ',')}`] : null;
+    case 'join': {
+      // `lounge, #b key`: a name with no prefix is a # channel (handleJoin).
+      const [chans = '', ...keys] = rest.replace(/, +/g, ',').split(' ').filter(Boolean);
+      const named = chans
+        .split(',')
+        .filter(Boolean)
+        .map((chan) => (isChannel(chan) ? chan : `#${chan}`));
+      return named.length ? [[`JOIN ${named.join(',')}`, ...keys].join(' ')] : null;
+    }
     case 'nick':
       return rest && !rest.includes(' ') ? [`NICK ${rest}`] : null;
     case 'oper':
@@ -354,7 +382,9 @@ function rawLines(typed: string, nick: string): string[] | null {
       // then goes on.
       const [, seconds, then] = /^(\d+) *; *(.+)$/s.exec(rest) ?? [];
       const after = then ? rawLines(then, nick) : null;
-      return after && Number(seconds) > 0 ? [...waits(Number(seconds)), ...after] : after;
+      // A wait of days is no wait anyone meant.
+      if (!after || Number(seconds) > MAX_WAIT * 6) return null;
+      return Number(seconds) > 0 ? [...waits(Number(seconds)), ...after] : after;
     }
     default:
       // Anything else the core sends as it stands (defaultHandler).
@@ -395,6 +425,7 @@ export function messagesFromRow(
   sender: string,
   text: string,
   buffer: ImportBuffer,
+  self = false,
 ): MessageBody[] | { skipped: string } {
   const nick = nickOf(sender);
   const userhost = sender.includes('!') ? sender : null;
@@ -417,7 +448,7 @@ export function messagesFromRow(
       return needsNick({ ...from, type: 'quit', text: text || null });
     case TYPE.nick:
       // The user's own are stored under the new nick alone: the old one is gone.
-      if (!nick || fold(nick) === fold(text)) return { skipped: 'own nick change' };
+      if (!nick || self) return { skipped: 'own nick change' };
       return [{ ...from, type: 'nick', extra: { newNick: text } }];
     case TYPE.kick: {
       const [, kicked = '', reason = ''] = /^(\S+) ?(.*)$/s.exec(text) ?? [];

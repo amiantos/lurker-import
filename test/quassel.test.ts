@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { execFileSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -60,6 +61,11 @@ describe('Quassel database', () => {
     const not = path.join(dir, 'not.sqlite');
     fs.writeFileSync(not, 'hello');
     expect(() => openQuassel(not)).toThrow("can't be read as a Quassel database");
+    const old = fixture();
+    const edit = new DatabaseSync(old);
+    edit.exec('DROP TABLE identity_nick');
+    edit.close();
+    expect(() => openQuassel(old)).toThrow('from a Quassel too old to read');
   });
 
   it("takes the user's usable networks and nobody else's", async () => {
@@ -102,7 +108,7 @@ describe('Quassel database', () => {
     expect(said).toContain('empty: it has no server');
     expect(said).toContain('libera: it has 2 servers. Lurker takes the first, irc.libera.chat');
     expect(said).toContain(
-      'libera: connect commands left out, add them again in Lurker: a line that is not a command, /setkey',
+      'libera: connect commands left out, add them again in Lurker: a line that is not a command, /setkey, /wait',
     );
     expect(JSON.stringify(data)).not.toContain('hunter2');
     expect(said).toContain('certnet: it connected through a proxy');
@@ -150,6 +156,8 @@ describe('Quassel history', () => {
       ['#Lurker', 'kick', 'op', 'bye now'],
       ['#Lurker', 'kick', 'Alice', null],
       ['#Lurker', 'nick', 'dave', null],
+      // A change of case alone is still somebody's nick change.
+      ['#Lurker', 'nick', 'zed', null],
       ['#Lurker', 'part', 'dave2', null],
       ['#Lurker', 'quit', 'zed', 'gone fishing'],
       ['#Lurker', 'quit', 'ann', 'a.example b.example'],
@@ -163,6 +171,7 @@ describe('Quassel history', () => {
     ]);
     expect(Object.fromEntries(report.skipped)).toEqual({
       'own nick change': 1,
+      'no time': 1,
       'from someone ignored': 1,
     });
   });
