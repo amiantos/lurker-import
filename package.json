@@ -26,6 +26,7 @@
     "node": ">=24"
   },
   "dependencies": {
+    "smol-toml": "^1.9.1",
     "yazl": "^3.3.1"
   },
   "devDependencies": {

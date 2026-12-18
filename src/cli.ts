@@ -10,6 +10,7 @@ import { EVENT_DAYS, writeArchive } from './archive.ts';
 import { DM_CHOICES, type DmChoice, RECENT_DAYS, chooseOpenDms, staleDms } from './dms.ts';
 import { type ImportSource, SourceError, type SourceReport } from './model.ts';
 import { countSojuMessages, listSojuUsers, openSoju, readSoju } from './sources/soju.ts';
+import { HALLOY_USER, readHalloy } from './sources/halloy.ts';
 import { listLoungeUsers, readLounge } from './sources/thelounge.ts';
 
 interface Opened {
@@ -23,7 +24,7 @@ interface Source {
   label: string;
   /** What to point it at, for the error when that is missing. */
   wants: string;
-  open: (file: string) => Opened;
+  open: (file: string, opts: { dataDir?: string }) => Opened;
   /** Why a user with networks might have no history. */
   noHistory?: string;
 }
@@ -42,6 +43,13 @@ const SOURCES: Record<string, Source> = {
         read: (user) => ({ ...readSoju(db, user), messageCount: countSojuMessages(db, user) }),
         close: () => db.close(),
       };
+    },
+  },
+  halloy: {
+    label: 'Halloy',
+    wants: "Halloy's config folder",
+    open(dir, opts) {
+      return { users: [HALLOY_USER], read: () => readHalloy(dir, opts), close: () => {} };
     },
   },
   thelounge: {
@@ -66,12 +74,16 @@ const USAGE = `Convert another IRC client's history and settings into a file Lur
 
   lurker-import soju <main.db> [--user <name>] [-o <file.lurk>]
   lurker-import thelounge <folder> [--user <name>] [-o <file.lurk>]
+  lurker-import halloy <folder> [--data <folder>] [-o <file.lurk>]
 
 For The Lounge, <folder> is the one with config.js in it: ~/.thelounge, or the
 folder mounted at /var/opt/thelounge in Docker.
+For Halloy, <folder> is the one with config.toml in it.
 
 Options
   --user <name>     Whose data to convert. Needed when there is more than one user.
+  --data <folder>   Halloy only: the folder its history folder is in, when that
+                    isn't found by itself.
   -o, --output      Where to write it. Default: <user>.lurk
   --no-messages     Networks and channels only, no history.
   --keep-events     Keep all joins, parts, quits, nick and mode changes.
@@ -133,6 +145,7 @@ async function main(): Promise<void> {
       allowNegative: true,
       options: {
         user: { type: 'string' },
+        data: { type: 'string' },
         output: { type: 'string', short: 'o' },
         messages: { type: 'boolean', default: true },
         'keep-events': { type: 'boolean' },
@@ -152,7 +165,7 @@ async function main(): Promise<void> {
   const kind = Object.hasOwn(SOURCES, sourceName!) ? SOURCES[sourceName!]! : undefined;
   if (!kind) {
     throw new UsageError(
-      `can't import from "${sourceName}" yet, only ${Object.keys(SOURCES).join(' and ')}`,
+      `can't import from "${sourceName}" yet, only ${Object.keys(SOURCES).join(', ')}`,
     );
   }
   if (!file || extra.length) throw new UsageError(`give it one path: ${kind.wants}`);
@@ -162,7 +175,7 @@ async function main(): Promise<void> {
     throw new UsageError(`--open-dms takes ${DM_CHOICES.join(', ')}`);
   }
 
-  const opened = kind.open(file);
+  const opened = kind.open(file, { dataDir: values.data });
   try {
     const { users } = opened;
     if (users.length === 0) throw new SourceError(`no users in ${file}`);
