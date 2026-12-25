@@ -120,7 +120,7 @@ export function writeLoungeFixture(
   add(LIBERA, '#lurker', 3.1, 'away', { from: dave, text: 'brb' });
   add(LIBERA, '#lurker', 3, 'message', '{not json');
   add(LIBERA, '#lurker', 2.9, 'message', { text: 'nobody said this' });
-  add(LIBERA, '#gone', 50, 'message', { from: dave, text: 'left this one' });
+  add(LIBERA, '#gone', 50, 'message', { from: dave, text: 'left\u2028this\u2029one' });
   add(LIBERA, 'carol[]', 20, 'message', { from: { mode: '', nick: 'Carol[]' }, text: 'hey' });
   add(LIBERA, 'carol[]', 19, 'message', {
     from: { mode: '', nick: 'Alice_' },

@@ -26,6 +26,14 @@ async function contents(opts = {}) {
   return { ...converted, files, data, messages };
 }
 
+describe('The Lounge line separators', () => {
+  it('keeps a line with U+2028 or U+2029 in it on one line', async () => {
+    const { files, messages } = await contents();
+    expect(files.get('messages.ndjson')).not.toMatch(/[\u2028\u2029]/);
+    expect(messages.some((m) => m.text === 'left\u2028this\u2029one')).toBe(true);
+  });
+});
+
 describe('The Lounge networks and buffers', () => {
   it("takes the user's usable networks", async () => {
     const { data, report } = await contents();
