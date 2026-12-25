@@ -71,7 +71,7 @@ export async function writeArchive(
         lastRead.set(buffer, written);
       }
       if (written % 50_000 === 0) opts.onProgress?.(written);
-      yield `${JSON.stringify(messageRow(written, message))}\n`;
+      yield `${ndjsonLine(messageRow(written, message))}\n`;
     }
   }
 
@@ -195,6 +195,14 @@ const KINDS: Record<string, string> = { message: 'privmsg', action: 'action', no
 
 // Every column Lurker's exporter writes: its message import fills in only some
 // of the NOT NULL ones itself.
+// Lurker reads this file with Node's readline, which also ends a line at
+// U+2028 and U+2029. JSON.stringify leaves both raw inside a string.
+function ndjsonLine(row: Record<string, unknown>): string {
+  return JSON.stringify(row).replace(/[\u2028\u2029]/g, (c) =>
+    c === '\u2028' ? '\\u2028' : '\\u2029',
+  );
+}
+
 function messageRow(id: number, message: ImportMessage): Record<string, unknown> {
   return {
     id,
